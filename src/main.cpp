@@ -39,6 +39,7 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <glm/glm.hpp>
 
 // Headers da biblioteca para carregar modelos obj
 #include <tiny_obj_loader.h>
@@ -49,6 +50,13 @@
 #include "utils.h"
 #include "matrices.h"
 #include "cena.h"
+#include "camera.h"
+#include "personagem.h"
+#include "decoracao.h"
+#include "collisions.h"
+#include "menu.h"
+#include "necessidades.h"
+#include "ui.h"
 
 // Estrutura que representa um modelo geométrico carregado a partir de um
 // arquivo ".obj". Veja https://en.wikipedia.org/wiki/Wavefront_.obj_file .
@@ -141,9 +149,9 @@ void TextRendering_PrintMatrixVectorProductDivW(GLFWwindow* window, glm::mat4 M,
 // Funções abaixo renderizam como texto na janela OpenGL algumas matrizes e
 // outras informações do programa. Definidas após main().
 void TextRendering_ShowModelViewProjection(GLFWwindow* window, glm::mat4 projection, glm::mat4 view, glm::mat4 model, glm::vec4 p_model);
-void TextRendering_ShowEulerAngles(GLFWwindow* window);
 void TextRendering_ShowProjection(GLFWwindow* window);
 void TextRendering_ShowFramesPerSecond(GLFWwindow* window);
+void TextRendering_ShowHUD(GLFWwindow* window);
 
 // Funções callback para comunicação com o sistema operacional e interação do
 // usuário. Veja mais comentários nas definições das mesmas, abaixo.
@@ -153,6 +161,8 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mode
 void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
 void CursorPosCallback(GLFWwindow* window, double xpos, double ypos);
 void ScrollCallback(GLFWwindow* window, double xoffset, double yoffset);
+Raio RaioDoCursor(GLFWwindow* window);
+void CursorNDC(GLFWwindow* window, float& x, float& y);
 
 // Definimos uma estrutura que armazenará dados necessários para renderizar
 // cada objeto da cena virtual.
@@ -181,32 +191,16 @@ std::stack<glm::mat4>  g_MatrixStack;
 // Razão de proporção da janela (largura/altura). Veja função FramebufferSizeCallback().
 float g_ScreenRatio = 1.0f;
 
-// Ângulos de Euler que controlam a rotação de um dos cubos da cena virtual
-float g_AngleX = 0.0f;
-float g_AngleY = 0.0f;
-float g_AngleZ = 0.0f;
-
 // "g_LeftMouseButtonPressed = true" se o usuário está com o botão esquerdo do mouse
 // pressionado no momento atual. Veja função MouseButtonCallback().
 bool g_LeftMouseButtonPressed = false;
 bool g_RightMouseButtonPressed = false; // Análogo para botão direito do mouse
 bool g_MiddleMouseButtonPressed = false; // Análogo para botão do meio do mouse
 
-// Variáveis que definem a câmera em coordenadas esféricas, controladas pelo
-// usuário através do mouse (veja função CursorPosCallback()). A posição
-// efetiva da câmera é calculada dentro da função main(), dentro do loop de
-// renderização.
-float g_CameraTheta = 0.6f; // Ângulo no plano ZX em relação ao eixo Z
-float g_CameraPhi = 0.9f;   // Ângulo em relação ao eixo Y
-float g_CameraDistance = 14.0f; // Distância da câmera para a origem
-
-// Variáveis que controlam rotação do antebraço
-float g_ForearmAngleZ = 0.0f;
-float g_ForearmAngleX = 0.0f;
-
-// Variáveis que controlam translação do torso
-float g_TorsoPositionX = 0.0f;
-float g_TorsoPositionY = 0.0f;
+// Matrizes da câmera do quadro atual. Guardadas para calcular o raio do
+// mouse (mouse picking) dentro dos callbacks.
+glm::mat4 g_MatrizView;
+glm::mat4 g_MatrizProjection;
 
 // Variável que controla o tipo de projeção utilizada: perspectiva ou ortográfica.
 bool g_UsePerspectiveProjection = true;
@@ -225,6 +219,12 @@ GLint g_bbox_max_uniform;
 GLint g_object_scale_uniform;
 GLint g_sun_direction_uniform;
 GLint g_lamp_position_uniform;
+GLint g_highlight_uniform;
+GLint g_sun_color_uniform;
+GLint g_ambient_color_uniform;
+GLint g_lamp_color_uniform;
+GLint g_time_uniform;
+GLint g_tv_on_uniform;
 
 // Número de texturas carregadas pela função LoadTextureImage()
 GLuint g_NumLoadedTextures = 0;
@@ -304,13 +304,15 @@ int main(int argc, char* argv[])
 
     // Carregamos as imagens de textura. A ORDEM importa: a i-ésima imagem vira
     // "TextureImage<i>" em shader_fragment.glsl.
-    LoadTextureImage("../../data/laminate_floor_02_diff_1k.jpg");    // TextureImage0
-    LoadTextureImage("../../data/floor_tiles_06_diff_1k.jpg");       // TextureImage1
-    LoadTextureImage("../../data/painted_plaster_wall_diff_1k.jpg"); // TextureImage2
-    LoadTextureImage("../../data/red_brick_diff_1k.jpg");            // TextureImage3
-    LoadTextureImage("../../data/wood_table_001_diff_1k.jpg");       // TextureImage4
-    LoadTextureImage("../../data/fabric_pattern_07_col_1_1k.jpg");   // TextureImage5
-    LoadTextureImage("../../data/rocky_terrain_02_diff_1k.jpg");     // TextureImage6
+    LoadTextureImage("../../data/textures/laminate_floor_02_diff_1k.jpg");    // TextureImage0
+    LoadTextureImage("../../data/textures/floor_tiles_06_diff_1k.jpg");       // TextureImage1
+    LoadTextureImage("../../data/textures/painted_plaster_wall_diff_1k.jpg"); // TextureImage2
+    LoadTextureImage("../../data/textures/red_brick_diff_1k.jpg");            // TextureImage3
+    LoadTextureImage("../../data/textures/wood_table_001_diff_1k.jpg");       // TextureImage4
+    LoadTextureImage("../../data/textures/fabric_pattern_07_col_1_1k.jpg");   // TextureImage5
+    LoadTextureImage("../../data/textures/textura_gramada.png");              // TextureImage6
+    LoadTextureImage("../../data/textures/textura_chao.png");                 // TextureImage7
+    LoadTextureImage("../../data/textures/textura_arvore.png");               // TextureImage8
 
     // Construímos a representação de objetos geométricos através de malhas de triângulos
     ObjModel spheremodel("../../data/sphere.obj");
@@ -327,6 +329,9 @@ int main(int argc, char* argv[])
 
     // Disposição inicial dos móveis da casa (veja cena.cpp)
     Cena_Inicializar();
+    Personagem_Inicializar();
+    Necessidades_Inicializar();
+    Camera_Inicializar();
 
     if ( argc > 1 )
     {
@@ -345,9 +350,40 @@ int main(int argc, char* argv[])
     glCullFace(GL_BACK);
     glFrontFace(GL_CCW);
 
+    // Instante do quadro anterior, para calcular o delta t
+    double tempo_anterior = glfwGetTime();
+
     // Ficamos em um loop infinito, renderizando, até que o usuário feche a janela
     while (!glfwWindowShouldClose(window))
     {
+        // Delta t: tempo (em segundos) desde o quadro anterior. Todas as
+        // animações e movimentos são multiplicados por ele, para que a
+        // velocidade não dependa da taxa de quadros (FPS).
+        double tempo_atual = glfwGetTime();
+        float dt = (float)(tempo_atual - tempo_anterior);
+        tempo_anterior = tempo_atual;
+        if (dt > 0.1f) dt = 0.1f; // evita "saltos" se a janela travar
+
+        // Teclado -> direção de caminhada do personagem, relativa à câmera
+        glm::vec2 entrada(0.0f);
+        if (!g_ModoDecoracao)
+        {
+            glm::vec3 frente  = Camera_FrenteHorizontal();
+            glm::vec3 direita = glm::vec3(-frente.z, 0.0f, frente.x);
+            bool wasd = (g_TipoCamera == CAMERA_PERSONAGEM); // na câmera livre, WASD move a câmera
+            auto tecla = [&](int k) { return glfwGetKey(window, k) == GLFW_PRESS; };
+            if (tecla(GLFW_KEY_UP)    || (wasd && tecla(GLFW_KEY_W))) entrada += glm::vec2(frente.x, frente.z);
+            if (tecla(GLFW_KEY_DOWN)  || (wasd && tecla(GLFW_KEY_S))) entrada -= glm::vec2(frente.x, frente.z);
+            if (tecla(GLFW_KEY_RIGHT) || (wasd && tecla(GLFW_KEY_D))) entrada += glm::vec2(direita.x, direita.z);
+            if (tecla(GLFW_KEY_LEFT)  || (wasd && tecla(GLFW_KEY_A))) entrada -= glm::vec2(direita.x, direita.z);
+        }
+
+        Personagem_Atualizar(dt, entrada);
+        Menu_Atualizar(dt);
+        Necessidades_Atualizar(dt, g_Personagem.balanco > 0.5f);
+        Camera_Atualizar(window, dt, g_Personagem.posicao);
+        Cena_Atualizar(dt, g_Personagem.posicao); // portas e TV
+
         // Aqui executamos as operações de renderização
 
         // Definimos a cor do "fundo" do framebuffer como branco.  Tal cor é
@@ -356,7 +392,8 @@ int main(int argc, char* argv[])
         // Conversaremos sobre sistemas de cores nas aulas de Modelos de Iluminação.
         //
         //           R     G     B     A
-        glClearColor(0.55f, 0.75f, 0.95f, 1.0f); // céu
+        glm::vec3 ceu = Cena_CorCeu(); // muda com a hora do dia
+        glClearColor(ceu.r, ceu.g, ceu.b, 1.0f);
 
         // "Pintamos" todos os pixels do framebuffer com a cor definida acima,
         // e também resetamos todos os pixels do Z-buffer (depth buffer).
@@ -366,25 +403,8 @@ int main(int argc, char* argv[])
         // os shaders de vértice e fragmentos).
         glUseProgram(g_GpuProgramID);
 
-        // Computamos a posição da câmera utilizando coordenadas esféricas.  As
-        // variáveis g_CameraDistance, g_CameraPhi, e g_CameraTheta são
-        // controladas pelo mouse do usuário. Veja as funções CursorPosCallback()
-        // e ScrollCallback().
-        float r = g_CameraDistance;
-        float y = r*sin(g_CameraPhi);
-        float z = r*cos(g_CameraPhi)*cos(g_CameraTheta);
-        float x = r*cos(g_CameraPhi)*sin(g_CameraTheta);
-
-        // Abaixo definimos as varáveis que efetivamente definem a câmera virtual.
-        // Veja slides 195-227 e 229-234 do documento Aula_08_Sistemas_de_Coordenadas.pdf.
-        glm::vec4 camera_position_c  = glm::vec4(x,y,z,1.0f); // Ponto "c", centro da câmera
-        glm::vec4 camera_lookat_l    = glm::vec4(0.0f,0.0f,0.0f,1.0f); // Ponto "l", para onde a câmera (look-at) estará sempre olhando
-        glm::vec4 camera_view_vector = camera_lookat_l - camera_position_c; // Vetor "view", sentido para onde a câmera está virada
-        glm::vec4 camera_up_vector   = glm::vec4(0.0f,1.0f,0.0f,0.0f); // Vetor "up" fixado para apontar para o "céu" (eito Y global)
-
-        // Computamos a matriz "View" utilizando os parâmetros da câmera para
-        // definir o sistema de coordenadas da câmera.  Veja slides 2-14, 184-190 e 236-242 do documento Aula_08_Sistemas_de_Coordenadas.pdf.
-        glm::mat4 view = Matrix_Camera_View(camera_position_c, camera_view_vector, camera_up_vector);
+        // Matriz da câmera atual (livre ou do personagem). Veja camera.cpp.
+        glm::mat4 view = Camera_MatrizView();
 
         // Agora computamos a matriz de Projeção.
         glm::mat4 projection;
@@ -406,9 +426,7 @@ int main(int argc, char* argv[])
             // Projeção Ortográfica.
             // Para definição dos valores l, r, b, t ("left", "right", "bottom", "top"),
             // PARA PROJEÇÃO ORTOGRÁFICA veja slides 219-224 do documento Aula_09_Projecoes.pdf.
-            // Para simular um "zoom" ortográfico, computamos o valor de "t"
-            // utilizando a variável g_CameraDistance.
-            float t = 1.5f*g_CameraDistance/2.5f;
+            float t = 8.0f;
             float b = -t;
             float r = t*g_ScreenRatio;
             float l = -r;
@@ -421,11 +439,39 @@ int main(int argc, char* argv[])
         glUniformMatrix4fv(g_view_uniform       , 1 , GL_FALSE , glm::value_ptr(view));
         glUniformMatrix4fv(g_projection_uniform , 1 , GL_FALSE , glm::value_ptr(projection));
 
-        // Desenhamos a casa e os móveis (veja cena.cpp)
-        Cena_Desenhar();
+        // Guardamos as matrizes para o mouse picking e atualizamos o móvel
+        // que está "na mão" no modo decoração.
+        g_MatrizView = view;
+        g_MatrizProjection = projection;
+        Cena_DefinirPosicaoCamera(glm::vec3(Camera_Posicao()));
+        Decoracao_Atualizar(RaioDoCursor(window));
 
-        // Imprimimos na informação sobre a matriz de projeção sendo utilizada.
-        TextRendering_ShowProjection(window);
+        // Desenhamos a casa, os móveis e o personagem
+        Cena_Desenhar();
+        Personagem_Desenhar();
+
+        // Marcador no chão: onde o jogador clicou (menu aberto) ou para onde
+        // o personagem está indo
+        if (Menu_Aberto() || g_Personagem.tem_destino)
+        {
+            glm::vec3 p = Menu_Aberto() ? Menu_Destino() : g_Personagem.destino;
+            glm::mat4 marcador = Matrix_Translate(p.x, 0.01f, p.z) * Matrix_Scale(0.18f, 0.01f, 0.18f);
+            glUniform4f(g_highlight_uniform, 0.10f, 0.75f, 0.20f, 1.0f);
+            Cena_DesenharObjeto("the_sphere", marcador, MAT_UI);
+            glUniform4f(g_highlight_uniform, 0.0f, 0.0f, 0.0f, 0.0f);
+        }
+
+        // Painel de estado (relógio, humor e necessidades) na parte de baixo
+        Necessidades_Desenhar(window);
+
+        // Menu "Vir aqui" (2D, por cima da cena)
+        float cursor_x, cursor_y;
+        CursorNDC(window, cursor_x, cursor_y);
+        Menu_Desenhar(window, cursor_x, cursor_y);
+
+        // Modo atual e controles
+        TextRendering_ShowHUD(window);
+
 
         // Imprimimos na tela informação sobre o número de quadros renderizados
         // por segundo (frames per second).
@@ -592,10 +638,16 @@ void LoadShadersFromFiles()
     g_object_scale_uniform   = glGetUniformLocation(g_GpuProgramID, "object_scale");
     g_sun_direction_uniform  = glGetUniformLocation(g_GpuProgramID, "sun_direction");
     g_lamp_position_uniform  = glGetUniformLocation(g_GpuProgramID, "lamp_position");
+    g_highlight_uniform      = glGetUniformLocation(g_GpuProgramID, "highlight");
+    g_sun_color_uniform      = glGetUniformLocation(g_GpuProgramID, "sun_color");
+    g_ambient_color_uniform  = glGetUniformLocation(g_GpuProgramID, "ambient_color");
+    g_lamp_color_uniform     = glGetUniformLocation(g_GpuProgramID, "lamp_color");
+    g_time_uniform           = glGetUniformLocation(g_GpuProgramID, "time");
+    g_tv_on_uniform          = glGetUniformLocation(g_GpuProgramID, "tv_on");
 
     // Variáveis em "shader_fragment.glsl" para acesso das imagens de textura
     glUseProgram(g_GpuProgramID);
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < 9; ++i)
     {
         char nome[32];
         snprintf(nome, sizeof(nome), "TextureImage%d", i);
@@ -1066,56 +1118,111 @@ void FramebufferSizeCallback(GLFWwindow* window, int width, int height)
 // de tempo. Utilizadas no callback CursorPosCallback() abaixo.
 double g_LastCursorPosX, g_LastCursorPosY;
 
+// Constrói o raio que sai da câmera e passa pelo pixel onde está o cursor
+// (mouse picking). Para isso "desfazemos" a projeção e a câmera: pegamos o
+// pixel em coordenadas normalizadas (NDC), em dois valores de profundidade, e
+// aplicamos a inversa de (projection * view) para obter dois pontos no mundo.
+Raio RaioDoCursor(GLFWwindow* window)
+{
+    double mx, my;
+    glfwGetCursorPos(window, &mx, &my);
+    int largura, altura;
+    glfwGetWindowSize(window, &largura, &altura);
+    if (largura <= 0 || altura <= 0)
+        largura = altura = 1;
+
+    float x = 2.0f * (float)mx / largura - 1.0f;
+    float y = 1.0f - 2.0f * (float)my / altura; // y da tela cresce para baixo
+
+    glm::mat4 inversa = glm::inverse(g_MatrizProjection * g_MatrizView);
+    glm::vec4 a = inversa * glm::vec4(x, y, -1.0f, 1.0f);
+    glm::vec4 b = inversa * glm::vec4(x, y,  1.0f, 1.0f);
+    glm::vec3 pa = glm::vec3(a) / a.w;
+    glm::vec3 pb = glm::vec3(b) / b.w;
+
+    // O ponto mais perto da câmera é a origem do raio
+    glm::vec3 c = glm::vec3(Camera_Posicao());
+    if (glm::length(pb - c) < glm::length(pa - c))
+        std::swap(pa, pb);
+
+    Raio r;
+    r.origem  = pa;
+    r.direcao = glm::normalize(pb - pa);
+    return r;
+}
+
+// Posição do cursor em coordenadas normalizadas da tela (NDC): -1 a 1, y para cima
+void CursorNDC(GLFWwindow* window, float& x, float& y)
+{
+    double mx, my;
+    glfwGetCursorPos(window, &mx, &my);
+    int largura, altura;
+    glfwGetWindowSize(window, &largura, &altura);
+    if (largura <= 0 || altura <= 0)
+        largura = altura = 1;
+    x = 2.0f * (float)mx / largura - 1.0f;
+    y = 1.0f - 2.0f * (float)my / altura;
+}
+
 // Função callback chamada sempre que o usuário aperta algum dos botões do mouse
 void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
 {
     if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
     {
-        // Se o usuário pressionou o botão esquerdo do mouse, guardamos a
-        // posição atual do cursor nas variáveis g_LastCursorPosX e
-        // g_LastCursorPosY.  Também, setamos a variável
-        // g_LeftMouseButtonPressed como true, para saber que o usuário está
-        // com o botão esquerdo pressionado.
-        glfwGetCursorPos(window, &g_LastCursorPosX, &g_LastCursorPosY);
-        g_LeftMouseButtonPressed = true;
+        // Cliques no painel de baixo não atingem a cena
+        float px, py;
+        CursorNDC(window, px, py);
+        if (py < Necessidades_TopoPainel(window))
+            return;
+
+        Raio raio = RaioDoCursor(window);
+
+        if (g_ModoDecoracao)
+        {
+            // Pega ou solta um móvel
+            Decoracao_Clique(raio);
+        }
+        else
+        {
+            // Modo jogo:
+            //   - clique no personagem: câmera passa a segui-lo;
+            //   - clique em um móvel: menu com as ações dele;
+            //   - clique no chão: menu "Vir aqui".
+            // O personagem só age quando o jogador escolhe uma opção.
+            float x, y;
+            CursorNDC(window, x, y);
+            float t;
+            if (Menu_Aberto())
+                Menu_Clique(window, x, y);
+            else if (Intersecao_Raio_AABB(raio, Personagem_AABB(), t))
+                Camera_Definir(CAMERA_PERSONAGEM);
+            else
+            {
+                glm::vec3 chao(0.0f);
+                bool tem_chao = Intersecao_Raio_PlanoY(raio, 0.0f, t);
+                if (tem_chao)
+                    chao = raio.origem + t * raio.direcao;
+
+                int movel = Cena_MovelAtingido(raio);
+                std::vector<Acao> acoes = Personagem_AcoesDoMovel(movel);
+                if (!acoes.empty())
+                    Menu_Abrir(x, y, chao, movel, acoes);
+                else if (tem_chao)
+                    Menu_Abrir(x, y, chao, -1, std::vector<Acao>(1, ACAO_IR));
+            }
+        }
     }
-    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE)
-    {
-        // Quando o usuário soltar o botão esquerdo do mouse, atualizamos a
-        // variável abaixo para false.
-        g_LeftMouseButtonPressed = false;
-    }
+
+    // Botão direito: girar a câmera enquanto estiver pressionado
     if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS)
     {
-        // Se o usuário pressionou o botão esquerdo do mouse, guardamos a
-        // posição atual do cursor nas variáveis g_LastCursorPosX e
-        // g_LastCursorPosY.  Também, setamos a variável
-        // g_RightMouseButtonPressed como true, para saber que o usuário está
-        // com o botão esquerdo pressionado.
+        Menu_Fechar(); // o menu fica preso à tela; ao girar a câmera ele fecha
         glfwGetCursorPos(window, &g_LastCursorPosX, &g_LastCursorPosY);
         g_RightMouseButtonPressed = true;
     }
     if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_RELEASE)
     {
-        // Quando o usuário soltar o botão esquerdo do mouse, atualizamos a
-        // variável abaixo para false.
         g_RightMouseButtonPressed = false;
-    }
-    if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS)
-    {
-        // Se o usuário pressionou o botão esquerdo do mouse, guardamos a
-        // posição atual do cursor nas variáveis g_LastCursorPosX e
-        // g_LastCursorPosY.  Também, setamos a variável
-        // g_MiddleMouseButtonPressed como true, para saber que o usuário está
-        // com o botão esquerdo pressionado.
-        glfwGetCursorPos(window, &g_LastCursorPosX, &g_LastCursorPosY);
-        g_MiddleMouseButtonPressed = true;
-    }
-    if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_RELEASE)
-    {
-        // Quando o usuário soltar o botão esquerdo do mouse, atualizamos a
-        // variável abaixo para false.
-        g_MiddleMouseButtonPressed = false;
     }
 }
 
@@ -1123,86 +1230,21 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
 // cima da janela OpenGL.
 void CursorPosCallback(GLFWwindow* window, double xpos, double ypos)
 {
-    // Abaixo executamos o seguinte: caso o botão esquerdo do mouse esteja
-    // pressionado, computamos quanto que o mouse se movimento desde o último
-    // instante de tempo, e usamos esta movimentação para atualizar os
-    // parâmetros que definem a posição da câmera dentro da cena virtual.
-    // Assim, temos que o usuário consegue controlar a câmera.
-
-    if (g_LeftMouseButtonPressed)
-    {
-        // Deslocamento do cursor do mouse em x e y de coordenadas de tela!
-        float dx = xpos - g_LastCursorPosX;
-        float dy = ypos - g_LastCursorPosY;
-    
-        // Atualizamos parâmetros da câmera com os deslocamentos
-        g_CameraTheta -= 0.01f*dx;
-        g_CameraPhi   += 0.01f*dy;
-    
-        // Em coordenadas esféricas, o ângulo phi deve ficar entre -pi/2 e +pi/2.
-        float phimax = 3.141592f/2;
-        float phimin = -phimax;
-    
-        if (g_CameraPhi > phimax)
-            g_CameraPhi = phimax;
-    
-        if (g_CameraPhi < phimin)
-            g_CameraPhi = phimin;
-    
-        // Atualizamos as variáveis globais para armazenar a posição atual do
-        // cursor como sendo a última posição conhecida do cursor.
-        g_LastCursorPosX = xpos;
-        g_LastCursorPosY = ypos;
-    }
-
     if (g_RightMouseButtonPressed)
     {
-        // Deslocamento do cursor do mouse em x e y de coordenadas de tela!
         float dx = xpos - g_LastCursorPosX;
         float dy = ypos - g_LastCursorPosY;
-    
-        // Atualizamos parâmetros da antebraço com os deslocamentos
-        g_ForearmAngleZ -= 0.01f*dx;
-        g_ForearmAngleX += 0.01f*dy;
-    
-        // Atualizamos as variáveis globais para armazenar a posição atual do
-        // cursor como sendo a última posição conhecida do cursor.
-        g_LastCursorPosX = xpos;
-        g_LastCursorPosY = ypos;
+        Camera_Girar(dx, dy);
     }
 
-    if (g_MiddleMouseButtonPressed)
-    {
-        // Deslocamento do cursor do mouse em x e y de coordenadas de tela!
-        float dx = xpos - g_LastCursorPosX;
-        float dy = ypos - g_LastCursorPosY;
-    
-        // Atualizamos parâmetros da antebraço com os deslocamentos
-        g_TorsoPositionX += 0.01f*dx;
-        g_TorsoPositionY -= 0.01f*dy;
-    
-        // Atualizamos as variáveis globais para armazenar a posição atual do
-        // cursor como sendo a última posição conhecida do cursor.
-        g_LastCursorPosX = xpos;
-        g_LastCursorPosY = ypos;
-    }
+    g_LastCursorPosX = xpos;
+    g_LastCursorPosY = ypos;
 }
 
 // Função callback chamada sempre que o usuário movimenta a "rodinha" do mouse.
 void ScrollCallback(GLFWwindow* window, double xoffset, double yoffset)
 {
-    // Atualizamos a distância da câmera para a origem utilizando a
-    // movimentação da "rodinha", simulando um ZOOM.
-    g_CameraDistance -= 1.0f*yoffset;
-
-    // Uma câmera look-at nunca pode estar exatamente "em cima" do ponto para
-    // onde ela está olhando, pois isto gera problemas de divisão por zero na
-    // definição do sistema de coordenadas da câmera. Isto é, a variável abaixo
-    // nunca pode ser zero. Versões anteriores deste código possuíam este bug,
-    // o qual foi detectado pelo aluno Vinicius Fraga (2017/2).
-    const float verysmallnumber = std::numeric_limits<float>::epsilon();
-    if (g_CameraDistance < verysmallnumber)
-        g_CameraDistance = verysmallnumber;
+    Camera_Rodinha((float)yoffset);
 }
 
 void Correcao_KeyCallback(int key, int action, int mod);
@@ -1217,71 +1259,115 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mod)
     Correcao_KeyCallback(key, action, mod);
     // =======================
 
-    // Se o usuário pressionar a tecla ESC, fechamos a janela.
-    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
-        glfwSetWindowShouldClose(window, GL_TRUE);
+    if (action != GLFW_PRESS)
+        return;
 
-    // O código abaixo implementa a seguinte lógica:
-    //   Se apertar tecla X       então g_AngleX += delta;
-    //   Se apertar tecla shift+X então g_AngleX -= delta;
-    //   Se apertar tecla Y       então g_AngleY += delta;
-    //   Se apertar tecla shift+Y então g_AngleY -= delta;
-    //   Se apertar tecla Z       então g_AngleZ += delta;
-    //   Se apertar tecla shift+Z então g_AngleZ -= delta;
-
-    float delta = 3.141592 / 16; // 22.5 graus, em radianos.
-
-    if (key == GLFW_KEY_X && action == GLFW_PRESS)
+    // ESC: cancela o móvel na mão (modo decoração) ou fecha o jogo.
+    if (key == GLFW_KEY_ESCAPE)
     {
-        g_AngleX += (mod & GLFW_MOD_SHIFT) ? -delta : delta;
+        if (Menu_Aberto())
+            Menu_Fechar();
+        else if (g_ModoDecoracao && Decoracao_Carregando())
+            Decoracao_Tecla(key, RaioDoCursor(window));
+        else
+            glfwSetWindowShouldClose(window, GL_TRUE);
+        return;
     }
 
-    if (key == GLFW_KEY_Y && action == GLFW_PRESS)
+    // C: troca de câmera (casa -> personagem -> livre), em curva de Bézier
+    if (key == GLFW_KEY_C && !g_ModoDecoracao)
+        Camera_Alternar();
+
+    // V: paredes recortadas / paredes altas
+    if (key == GLFW_KEY_V)
+        g_ParedesRecortadas = !g_ParedesRecortadas;
+
+    // Tab: liga/desliga o modo decoração (câmera vai para a vista de cima)
+    if (key == GLFW_KEY_TAB)
     {
-        g_AngleY += (mod & GLFW_MOD_SHIFT) ? -delta : delta;
-    }
-    if (key == GLFW_KEY_Z && action == GLFW_PRESS)
-    {
-        g_AngleZ += (mod & GLFW_MOD_SHIFT) ? -delta : delta;
+        Menu_Fechar();
+        Decoracao_AlternarModo();
+        Camera_VistaDeCima(g_ModoDecoracao);
     }
 
-    // Se o usuário apertar a tecla espaço, resetamos os ângulos de Euler para zero.
-    if (key == GLFW_KEY_SPACE && action == GLFW_PRESS)
-    {
-        g_AngleX = 0.0f;
-        g_AngleY = 0.0f;
-        g_AngleZ = 0.0f;
-        g_ForearmAngleX = 0.0f;
-        g_ForearmAngleZ = 0.0f;
-        g_TorsoPositionX = 0.0f;
-        g_TorsoPositionY = 0.0f;
-    }
+    // T: velocidade do relógio do jogo (1x, 10x, 60x)
+    if (key == GLFW_KEY_T)
+        Relogio_AlternarVelocidade();
 
-    // Se o usuário apertar a tecla P, utilizamos projeção perspectiva.
-    if (key == GLFW_KEY_P && action == GLFW_PRESS)
-    {
+    // P / O: projeção perspectiva / ortográfica
+    if (key == GLFW_KEY_P)
         g_UsePerspectiveProjection = true;
-    }
-
-    // Se o usuário apertar a tecla O, utilizamos projeção ortográfica.
-    if (key == GLFW_KEY_O && action == GLFW_PRESS)
-    {
+    if (key == GLFW_KEY_O)
         g_UsePerspectiveProjection = false;
-    }
 
-    // Se o usuário apertar a tecla H, fazemos um "toggle" do texto informativo mostrado na tela.
-    if (key == GLFW_KEY_H && action == GLFW_PRESS)
-    {
+    // H: mostra/esconde o texto na tela
+    if (key == GLFW_KEY_H)
         g_ShowInfoText = !g_ShowInfoText;
-    }
 
-    // Se o usuário apertar a tecla R, recarregamos os shaders dos arquivos "shader_fragment.glsl" e "shader_vertex.glsl".
-    if (key == GLFW_KEY_R && action == GLFW_PRESS)
+    // R: recarrega os shaders
+    if (key == GLFW_KEY_R)
     {
         LoadShadersFromFiles();
         fprintf(stdout,"Shaders recarregados!\n");
         fflush(stdout);
     }
+
+    // Demais teclas do modo decoração (0-9, Q, E, Delete)
+    Decoracao_Tecla(key, RaioDoCursor(window));
+}
+
+// Texto na tela com o modo atual e os controles
+void TextRendering_ShowHUD(GLFWwindow* window)
+{
+    if ( !g_ShowInfoText )
+        return;
+
+    // Junta as linhas primeiro, para desenhar um fundo claro atrás delas
+    // (o texto é preto e ficaria ilegível contra o céu à noite)
+    std::vector<std::string> linhas;
+    auto escreve = [&](const std::string& s) { linhas.push_back(s); };
+
+    std::string camera;
+    if (g_TipoCamera == CAMERA_CASA)
+        camera = "Camera CASA: botao direito gira/inclina, rodinha zoom, WASD move";
+    else if (g_TipoCamera == CAMERA_LIVRE)
+        camera = "Camera LIVRE: WASD move, Espaco/Ctrl sobe/desce, botao direito gira";
+    else
+        camera = "Camera PERSONAGEM: botao direito gira, rodinha zoom";
+    escreve(camera + "   [C troca]");
+
+    escreve(g_ParedesRecortadas ? "Paredes: recortadas [V]   Tempo: T" : "Paredes: altas [V]   Tempo: T");
+
+    if (g_ModoDecoracao)
+    {
+        escreve("MODO DECORACAO [Tab sai]");
+        escreve("Clique: pegar/soltar movel   Q/E: girar   Del: remover   Esc: cancelar");
+        escreve("1 mesa 2 cadeira 3 sofa 4 cama 5 geladeira 6 balcao 7 vaso 8 pia 9 luz 0 TV");
+    }
+    else
+    {
+        escreve("MODO JOGO [Tab decoracao]");
+        escreve("Clique em movel: acoes   no chao: 'Vir aqui'   no personagem: seguir");
+        std::string atividade = Personagem_Atividade();
+        if (!atividade.empty())
+            escreve("> " + atividade);
+    }
+
+    float pad = TextRendering_LineHeight(window);
+    float cw  = TextRendering_CharWidth(window);
+    float x   = -1.0f + pad / 10;
+    size_t maior = 0;
+    for (const std::string& l : linhas)
+        maior = std::max(maior, l.size());
+
+    UI_Comecar();
+    UI_Retangulo(-1.0f, 1.0f - (linhas.size() + 0.3f) * pad, x + (maior + 1) * cw, 1.0f,
+                 glm::vec3(0.86f, 0.89f, 0.94f));
+    UI_Retangulo(1.0f - 13.5f * cw, 1.0f - 1.3f * pad, 1.0f, 1.0f, glm::vec3(0.86f, 0.89f, 0.94f)); // atrás do FPS
+    UI_Terminar();
+
+    for (size_t i = 0; i < linhas.size(); ++i)
+        TextRendering_PrintString(window, linhas[i], x, 1.0f - (i + 1) * pad, 1.0f);
 }
 
 // Definimos o callback para impressão de erros da GLFW no terminal
@@ -1350,21 +1436,6 @@ void TextRendering_ShowModelViewProjection(
 
     TextRendering_PrintString(window, " Viewport matrix           NDC      In Pixel Coords.", -1.0f, 1.0f-25*pad, 1.0f);
     TextRendering_PrintMatrixVectorProductMoreDigits(window, viewport_mapping, p_ndc, -1.0f, 1.0f-26*pad, 1.0f);
-}
-
-// Escrevemos na tela os ângulos de Euler definidos nas variáveis globais
-// g_AngleX, g_AngleY, e g_AngleZ.
-void TextRendering_ShowEulerAngles(GLFWwindow* window)
-{
-    if ( !g_ShowInfoText )
-        return;
-
-    float pad = TextRendering_LineHeight(window);
-
-    char buffer[80];
-    snprintf(buffer, 80, "Euler Angles rotation matrix = Z(%.2f)*Y(%.2f)*X(%.2f)\n", g_AngleZ, g_AngleY, g_AngleX);
-
-    TextRendering_PrintString(window, buffer, -1.0f+pad/10, -1.0f+2*pad/10, 1.0f);
 }
 
 // Escrevemos na tela qual matriz de projeção está sendo utilizada.

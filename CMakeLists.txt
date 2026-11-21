@@ -8,6 +8,13 @@
 set(SOURCES
   src/main.cpp
   src/cena.cpp
+  src/camera.cpp
+  src/collisions.cpp
+  src/decoracao.cpp
+  src/menu.cpp
+  src/necessidades.cpp
+  src/ui.cpp
+  src/personagem.cpp
   src/correcao.cpp
   src/textrendering.cpp
   src/tiny_obj_loader.cpp

@@ -14,7 +14,7 @@ uniform mat4 model;
 uniform mat4 view;
 uniform mat4 projection;
 
-// Materiais. DEVEM ter os mesmos valores do enum Material em cena.cpp.
+// Materiais. DEVEM ter os mesmos valores do enum Material em cena.h.
 #define MAT_PISO_MADEIRA   0
 #define MAT_PISO_AZULEJO   1
 #define MAT_PAREDE_INTERNA 2
@@ -24,40 +24,55 @@ uniform mat4 projection;
 #define MAT_TECIDO_CLARO   6
 #define MAT_CERAMICA       7
 #define MAT_METAL          8
-#define MAT_TERRENO        9
+#define MAT_GRAMA          9
 #define MAT_ESTATUA        10
 #define MAT_LAMPADA        11
+#define MAT_PELE           12
+#define MAT_CAMISA         13
+#define MAT_CALCA          14
+#define MAT_UI             15
+#define MAT_PEDRA          16
+#define MAT_FOLHAGEM       17
+#define MAT_TELA           18
 uniform int object_id;
 
 // Tamanho real (em metros) da peça sendo desenhada. Usado para repetir a
 // textura conforme o tamanho, em vez de esticar a imagem.
 uniform vec3 object_scale;
 
+// Destaque (modo decoração / interface): rgb = cor, a = intensidade
+uniform vec4 highlight;
+
 // Parâmetros da axis-aligned bounding box (AABB) do modelo
 uniform vec4 bbox_min;
 uniform vec4 bbox_max;
 
-// Fontes de luz
+// Fontes de luz. Sol e ambiente mudam com a hora do dia (veja cena.cpp).
 uniform vec4 sun_direction; // sentido do ponto para o sol (luz direcional)
+uniform vec3 sun_color;
+uniform vec3 ambient_color;
 uniform vec4 lamp_position; // posição da lâmpada (luz pontual)
+uniform vec3 lamp_color;    // preto = lâmpada apagada
+
+// Televisão
+uniform float time;
+uniform int   tv_on;
 
 // Imagens de textura (ordem de carregamento em main.cpp)
-uniform sampler2D TextureImage0; // piso de madeira (laminate_floor_02)
-uniform sampler2D TextureImage1; // azulejo (floor_tiles_06)
-uniform sampler2D TextureImage2; // reboco pintado (painted_plaster_wall)
-uniform sampler2D TextureImage3; // tijolo (red_brick)
-uniform sampler2D TextureImage4; // madeira dos móveis (wood_table_001)
-uniform sampler2D TextureImage5; // tecido (fabric_pattern_07)
-uniform sampler2D TextureImage6; // terreno (rocky_terrain_02)
+uniform sampler2D TextureImage0; // piso de madeira
+uniform sampler2D TextureImage1; // azulejo
+uniform sampler2D TextureImage2; // reboco pintado
+uniform sampler2D TextureImage3; // tijolo
+uniform sampler2D TextureImage4; // madeira dos móveis
+uniform sampler2D TextureImage5; // tecido
+uniform sampler2D TextureImage6; // grama
+uniform sampler2D TextureImage7; // pedra (calçada)
+uniform sampler2D TextureImage8; // árvore (folhagem, fundo azul)
 
 out vec4 color;
 
 #define M_PI   3.14159265358979323846
 #define M_PI_2 1.57079632679489661923
-
-const vec3 SUN_COLOR  = vec3(1.00, 0.95, 0.85);
-const vec3 LAMP_COLOR = vec3(1.00, 0.75, 0.45);
-const vec3 AMBIENT    = vec3(0.22, 0.24, 0.28);
 
 // Projeção planar escolhida pelo eixo dominante da normal (em coordenadas do
 // modelo). Para as caixas (cube.obj) isso dá uma projeção planar por face.
@@ -92,17 +107,19 @@ void main()
     vec3  Kd = vec3(0.0);   // refletância difusa (vem da textura)
     vec3  Ks = vec3(0.0);   // refletância especular
     float q  = 1.0;         // expoente especular
+    vec3  emissao = vec3(0.0);
     int   modelo = 0;       // 0 = Lambert, 1 = Blinn-Phong, 2 = Gouraud, 3 = emissivo
+    bool  dupla_face = false;
 
     if (object_id == MAT_PISO_MADEIRA)
     {
         Kd = texture(TextureImage0, ProjecaoPlanar(1.5)).rgb;
-        Ks = vec3(0.15); q = 20.0; modelo = 1;
+        modelo = 0;
     }
     else if (object_id == MAT_PISO_AZULEJO)
     {
         Kd = texture(TextureImage1, ProjecaoPlanar(1.0)).rgb;
-        Ks = vec3(0.35); q = 60.0; modelo = 1;
+        modelo = 0;
     }
     else if (object_id == MAT_PAREDE_INTERNA)
     {
@@ -144,17 +161,49 @@ void main()
         Kd = vec3(0.55, 0.57, 0.60) * (0.9 + 0.1 * listras);
         Ks = vec3(0.7); q = 50.0; modelo = 1;
     }
-    else if (object_id == MAT_TERRENO)
+    else if (object_id == MAT_GRAMA)
     {
-        Kd = texture(TextureImage6, ProjecaoPlanar(3.0)).rgb;
+        // Gramado repetido com GL_REPEAT ao longo do terreno
+        Kd = texture(TextureImage6, ProjecaoPlanar(1.5)).rgb;
         modelo = 0;
+    }
+    else if (object_id == MAT_PEDRA)
+    {
+        Kd = texture(TextureImage7, ProjecaoPlanar(1.2)).rgb;
+        modelo = 0;
+    }
+    else if (object_id == MAT_FOLHAGEM)
+    {
+        // Billboard: imagem inteira da árvore em cada face do plano (UV do
+        // cube.obj). O fundo azul da imagem é descartado.
+        Kd = texture(TextureImage8, texcoords).rgb;
+        if (Kd.b > Kd.g + 0.02 && Kd.b > Kd.r + 0.05)
+            discard;
+        modelo = 0;
+        dupla_face = true;
+    }
+    else if (object_id == MAT_TELA)
+    {
+        // Vidro escuro e brilhante (Blinn-Phong). Ligada: imagem procedural
+        // animada (faixas coloridas que se movem com o tempo).
+        Kd = vec3(0.02);
+        Ks = vec3(0.8); q = 120.0; modelo = 1;
+        if (tv_on == 1)
+        {
+            vec2 uv = position_model.xy;
+            float faixas = 0.5 + 0.5 * sin(uv.y * 40.0 - time * 3.0);
+            vec3 cor = 0.5 + 0.5 * cos(time * 0.7 + vec3(0.0, 2.0, 4.0) + uv.x * 3.0);
+            float linhas = 0.85 + 0.15 * sin(gl_FragCoord.y * 3.0);
+            emissao = cor * (0.4 + 0.6 * faixas) * linhas * 0.8;
+        }
     }
     else if (object_id == MAT_ESTATUA)
     {
-        // Projeção planar XY normalizada pela bounding box (como no Lab 5)
+        // Projeção planar XY normalizada pela bounding box (como no Lab 5),
+        // com a textura de pedra
         float U = (position_model.x - bbox_min.x) / (bbox_max.x - bbox_min.x);
         float V = (position_model.y - bbox_min.y) / (bbox_max.y - bbox_min.y);
-        Kd = texture(TextureImage6, vec2(U, V)).rgb;
+        Kd = texture(TextureImage7, vec2(U, V)).rgb;
         Ks = vec3(0.3); modelo = 2;
     }
     else if (object_id == MAT_LAMPADA)
@@ -167,6 +216,32 @@ void main()
         Kd = mix(texture(TextureImage5, vec2(U, V)).rgb, vec3(1.0, 0.85, 0.6), 0.6);
         modelo = 3;
     }
+    else if (object_id == MAT_PELE)
+    {
+        // Textura procedural: tom de pele com leve variação
+        vec3 cel = floor(position_model.xyz * 40.0);
+        Kd = vec3(0.80, 0.58, 0.45) * (0.95 + 0.05 * Hash(cel));
+        Ks = vec3(0.1); q = 15.0; modelo = 1;
+    }
+    else if (object_id == MAT_CAMISA)
+    {
+        // Tecido tingido de azul
+        Kd = texture(TextureImage5, ProjecaoPlanar(0.3)).rgb * vec3(0.35, 0.55, 1.1);
+        modelo = 0;
+    }
+    else if (object_id == MAT_CALCA)
+    {
+        // Tecido escuro (calça, sapatos, cabelo)
+        Kd = texture(TextureImage5, ProjecaoPlanar(0.3)).rgb * vec3(0.25, 0.22, 0.2);
+        modelo = 0;
+    }
+    else if (object_id == MAT_UI)
+    {
+        // Cor sólida, sem iluminação: a cor vem do uniform "highlight"
+        // (menus 2D e marcador do destino no chão)
+        Kd = vec3(1.0);
+        modelo = 3;
+    }
 
     vec3 cor;
 
@@ -177,14 +252,23 @@ void main()
     }
     else if (modelo == 3)
     {
-        // Lâmpada: emite luz própria, não depende das outras fontes
+        // Emite luz própria, não depende das outras fontes
         cor = Kd * 1.3;
     }
     else
     {
-        // Sol (luz direcional)
+        // Planos de folhagem são vistos dos dois lados
+        if (dupla_face && dot(n, v) < 0.0)
+            n = -n;
+
+        // Sol ou lua (luz direcional)
         vec4  ls = normalize(sun_direction);
         float difuso_sol = max(0.0, dot(n, ls));
+
+        // Folhagem: os planos são finos e quase verticais; a luz "atravessa"
+        // as folhas, então suavizamos o termo de Lambert (wrap lighting)
+        if (dupla_face)
+            difuso_sol = 0.45 + 0.55 * difuso_sol;
 
         // Lâmpada (luz pontual com atenuação pela distância)
         vec4  dl  = lamp_position - p;
@@ -194,7 +278,7 @@ void main()
         float difuso_lamp = max(0.0, dot(n, ll));
 
         // Termo difuso de Lambert + termo ambiente
-        cor = Kd * (AMBIENT + SUN_COLOR * difuso_sol + LAMP_COLOR * att * difuso_lamp);
+        cor = Kd * (ambient_color + sun_color * difuso_sol + lamp_color * att * difuso_lamp);
 
         if (modelo == 1)
         {
@@ -203,9 +287,14 @@ void main()
             vec4 hl = normalize(ll + v);
             float esp_sol  = (difuso_sol  > 0.0) ? pow(max(0.0, dot(n, hs)), q) : 0.0;
             float esp_lamp = (difuso_lamp > 0.0) ? pow(max(0.0, dot(n, hl)), q) : 0.0;
-            cor += Ks * (SUN_COLOR * esp_sol + LAMP_COLOR * att * esp_lamp);
+            cor += Ks * (sun_color * esp_sol + lamp_color * att * esp_lamp);
         }
+
+        cor += emissao;
     }
+
+    // Destaque: mistura a cor final com a cor do destaque
+    cor = mix(cor, highlight.rgb, highlight.a);
 
     color.rgb = cor;
     color.a = 1.0;
