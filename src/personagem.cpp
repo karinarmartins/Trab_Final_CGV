@@ -11,6 +11,7 @@
 #include "personagem.h"
 #include "necessidades.h"
 #include "matrices.h"
+#include "corrida.h"
 
 Personagem g_Personagem;
 
@@ -53,6 +54,7 @@ static DadosAcao Dados(Acao a)
         case ACAO_ASSISTIR_TV: return { "Assistindo TV",       POSE_SENTADO, 15.0f, DIVERSAO, 0.06f };
         case ACAO_LIGAR_TV:    return { "Mexendo na TV",       POSE_EM_PE,    0.9f, -1,       0.0f  };
         case ACAO_LIGAR_LUZ:   return { "Mexendo na luz",      POSE_EM_PE,    0.9f, -1,       0.0f  };
+        case ACAO_DIRIGIR:     return { "Dirigindo",           POSE_EM_PE,    0.0f, -1,       0.0f  };
         default:               return { "",                    POSE_EM_PE,    0.0f, -1,       0.0f  };
     }
 }
@@ -72,6 +74,7 @@ std::vector<Acao> Personagem_AcoesDoMovel(int movel)
         case CADEIRA:        acoes.push_back(ACAO_SENTAR);     break;
         case TELEVISAO:      acoes.push_back(ACAO_LIGAR_TV);   break;
         case LUMINARIA:      acoes.push_back(ACAO_LIGAR_LUZ);  break;
+        case CARRO:          acoes.push_back(ACAO_DIRIGIR);    break;
         case SOFA:
             acoes.push_back(ACAO_SENTAR);
             for (const Movel& m : g_Moveis)
@@ -95,6 +98,7 @@ std::string Personagem_NomeAcao(Acao acao)
         case ACAO_ASSISTIR_TV: return "Assistir TV";
         case ACAO_LIGAR_TV:    return g_TVLigada ? "Desligar TV" : "Ligar TV";
         case ACAO_LIGAR_LUZ:   return g_LampadaLigada ? "Apagar luz" : "Acender luz";
+        case ACAO_DIRIGIR:     return "Dirigir (evento bonus)";
     }
     return "";
 }
@@ -336,6 +340,16 @@ static void ComecarAcao()
     P.estado        = EST_USANDO;
     P.tempo_acao    = 0.0f;
     P.posicao       = P.info.aproximacao;
+
+    // Entrou no carro: começa o evento bônus. Ao voltar, o personagem está
+    // parado ao lado do carro.
+    if (P.acao == ACAO_DIRIGIR)
+    {
+        P.estado  = EST_LIVRE;
+        P.rotacao_y = P.info.rotacao;
+        Corrida_Iniciar();
+        return;
+    }
 
     // Efeitos imediatos
     if (P.acao == ACAO_LIGAR_TV)    g_TVLigada = !g_TVLigada;

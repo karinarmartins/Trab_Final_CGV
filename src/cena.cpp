@@ -6,7 +6,8 @@
 //   - Quarto:         x em [ 1, 6], z em [-4, 1]
 //   - Banheiro:       x em [ 1, 6], z em [ 1, 4]
 // Não há teto, para a câmera poder ver a casa de cima (como no The Sims).
-// A porta de entrada fica na parede sul (z = 4) e dá para a calçada.
+// A porta de entrada fica na parede sul (z = 4) e dá para a calçada. Depois
+// da calçada fica a rua (z em [11.6, 17.6]), onde o carro está estacionado.
 
 #include <cmath>
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include "cena.h"
 #include "matrices.h"
 #include "necessidades.h" // relógio do jogo (ciclo do dia)
+#include "corrida.h"      // modelo do carro
 
 std::vector<Movel> g_Moveis;
 int  g_MovelDestacado = -1;
@@ -140,6 +142,11 @@ static void ConstruirCasa()
     // Calçada de pedra: caminho da porta de entrada até a rua e passeio da rua
     Caixa(MAT_PEDRA, glm::vec3(-3.3f,  -0.06f, 4.2f),  glm::vec3(-1.7f, -0.005f, 10.0f));
     Caixa(MAT_PEDRA, glm::vec3(-30.0f, -0.06f, 10.0f), glm::vec3(30.0f, -0.005f, 11.6f));
+
+    // Rua de asfalto depois da calçada, com a faixa central tracejada
+    Caixa(MAT_ASFALTO, glm::vec3(-30.0f, -0.06f, 11.6f), glm::vec3(30.0f, -0.007f, 17.6f));
+    for (float x = -29.0f; x < 29.0f; x += 4.0f)
+        Caixa(MAT_FAIXA, glm::vec3(x, -0.03f, 14.52f), glm::vec3(x + 2.0f, -0.002f, 14.68f));
 
     // Pisos
     Caixa(MAT_PISO_MADEIRA, glm::vec3(-6.0f, -0.05f, -4.0f), glm::vec3(1.0f, 0.0f, 4.0f)); // sala + cozinha
@@ -415,6 +422,7 @@ static void DesenharMovel(const Movel& m)
         case LUMINARIA:      DesenharLuminaria(M);     break;
         case ESTATUA:        DesenharEstatua(M);       break;
         case TELEVISAO:      DesenharTelevisao(M);     break;
+        case CARRO:          Corrida_DesenharCarro(M, COR_CARRO_JOGADOR, 0.0f, 0.0f, false); break;
         default: break;
     }
 }
@@ -450,6 +458,10 @@ void Cena_Inicializar()
     // Banheiro
     g_Moveis.push_back({VASO_SANITARIO, glm::vec3(5.45f, 0.0f, 3.0f),  -PI / 2.0f});
     g_Moveis.push_back({PIA,            glm::vec3(3.0f,  0.0f, 3.85f), PI});
+
+    // Carro estacionado na rua, na faixa perto da calçada, de frente para +x.
+    // A porta do motorista (lado +x do modelo) fica virada para a casa.
+    g_Moveis.push_back({CARRO, glm::vec3(-6.5f, 0.0f, 13.1f), PI / 2.0f});
 }
 
 void Cena_Atualizar(float dt, glm::vec3 posicao_personagem)
@@ -595,6 +607,7 @@ InfoInteracao Cena_InfoInteracao(int indice)
         case SOFA:           aprox = glm::vec3(0.0f, 0.0f, 0.85f);  pose = glm::vec3(0.0f, 0.0f,  0.02f); rot = 0.0f; break;
         case VASO_SANITARIO: aprox = glm::vec3(0.0f, 0.0f, 0.65f);  pose = glm::vec3(0.0f, 0.0f,  0.02f); rot = 0.0f; break;
         case CAMA:           aprox = glm::vec3(0.0f, 0.0f, 1.45f);  pose = glm::vec3(0.0f, 0.50f, 0.85f); rot = 0.0f; break;
+        case CARRO:          aprox = pose = glm::vec3(1.35f, 0.0f, 0.3f); rot = -PI / 2.0f; break; // porta do motorista
         default: break;
     }
 
@@ -627,6 +640,7 @@ static AABB AABBLocal(TipoMovel tipo)
         case LUMINARIA:      return { glm::vec3(-0.15f, 0.0f, -0.15f), glm::vec3(0.15f, 1.80f, 0.15f) };
         case ESTATUA:        return { glm::vec3(-0.12f, 0.0f, -0.12f), glm::vec3(0.12f, 0.30f, 0.12f) };
         case TELEVISAO:      return { glm::vec3(-0.60f, 0.0f, -0.20f), glm::vec3(0.60f, 1.10f, 0.20f) };
+        case CARRO:          return { glm::vec3(-1.00f, 0.0f, -2.08f), glm::vec3(1.00f, 1.45f, 2.08f) };
         default:             return { glm::vec3(-0.25f, 0.0f, -0.25f), glm::vec3(0.25f, 0.50f, 0.25f) };
     }
 }

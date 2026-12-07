@@ -57,6 +57,7 @@
 #include "menu.h"
 #include "necessidades.h"
 #include "ui.h"
+#include "corrida.h"
 
 // Estrutura que representa um modelo geométrico carregado a partir de um
 // arquivo ".obj". Veja https://en.wikipedia.org/wiki/Wavefront_.obj_file .
@@ -225,6 +226,8 @@ GLint g_ambient_color_uniform;
 GLint g_lamp_color_uniform;
 GLint g_time_uniform;
 GLint g_tv_on_uniform;
+GLint g_base_color_uniform;
+GLint g_fog_uniform;
 
 // Número de texturas carregadas pela função LoadTextureImage()
 GLuint g_NumLoadedTextures = 0;
@@ -364,9 +367,18 @@ int main(int argc, char* argv[])
         tempo_anterior = tempo_atual;
         if (dt > 0.1f) dt = 0.1f; // evita "saltos" se a janela travar
 
+        // Evento bônus (corrida): enquanto ele acontece, a casa fica "pausada"
+        // (só o relógio do jogo continua andando)
+        bool corrida = Corrida_Ativa();
+        if (corrida)
+        {
+            Corrida_Atualizar(window, dt);
+            Necessidades_Atualizar(dt, false);
+        }
+
         // Teclado -> direção de caminhada do personagem, relativa à câmera
         glm::vec2 entrada(0.0f);
-        if (!g_ModoDecoracao)
+        if (!g_ModoDecoracao && !corrida)
         {
             glm::vec3 frente  = Camera_FrenteHorizontal();
             glm::vec3 direita = glm::vec3(-frente.z, 0.0f, frente.x);
@@ -378,11 +390,17 @@ int main(int argc, char* argv[])
             if (tecla(GLFW_KEY_LEFT)  || (wasd && tecla(GLFW_KEY_A))) entrada -= glm::vec2(direita.x, direita.z);
         }
 
-        Personagem_Atualizar(dt, entrada);
-        Menu_Atualizar(dt);
-        Necessidades_Atualizar(dt, g_Personagem.balanco > 0.5f);
-        Camera_Atualizar(window, dt, g_Personagem.posicao);
-        Cena_Atualizar(dt, g_Personagem.posicao); // portas e TV
+        if (!corrida)
+        {
+            Personagem_Atualizar(dt, entrada);
+            Menu_Atualizar(dt);
+            Necessidades_Atualizar(dt, g_Personagem.balanco > 0.5f);
+            Camera_Atualizar(window, dt, g_Personagem.posicao);
+            Cena_Atualizar(dt, g_Personagem.posicao); // portas e TV
+        }
+
+        // O personagem pode ter entrado no carro neste quadro
+        corrida = Corrida_Ativa();
 
         // Aqui executamos as operações de renderização
 
@@ -392,7 +410,7 @@ int main(int argc, char* argv[])
         // Conversaremos sobre sistemas de cores nas aulas de Modelos de Iluminação.
         //
         //           R     G     B     A
-        glm::vec3 ceu = Cena_CorCeu(); // muda com a hora do dia
+        glm::vec3 ceu = corrida ? Corrida_CorCeu() : Cena_CorCeu(); // muda com a hora do dia
         glClearColor(ceu.r, ceu.g, ceu.b, 1.0f);
 
         // "Pintamos" todos os pixels do framebuffer com a cor definida acima,
@@ -404,7 +422,8 @@ int main(int argc, char* argv[])
         glUseProgram(g_GpuProgramID);
 
         // Matriz da câmera atual (livre ou do personagem). Veja camera.cpp.
-        glm::mat4 view = Camera_MatrizView();
+        // Na corrida, câmera de perseguição atrás do carro (veja corrida.cpp).
+        glm::mat4 view = corrida ? Corrida_MatrizView() : Camera_MatrizView();
 
         // Agora computamos a matriz de Projeção.
         glm::mat4 projection;
@@ -412,7 +431,7 @@ int main(int argc, char* argv[])
         // Note que, no sistema de coordenadas da câmera, os planos near e far
         // estão no sentido negativo! Veja slides 176-204 do documento Aula_09_Projecoes.pdf.
         float nearplane = -0.1f;  // Posição do "near plane"
-        float farplane  = -100.0f; // Posição do "far plane"
+        float farplane  = corrida ? -260.0f : -100.0f; // Posição do "far plane" (a estrada vai longe)
 
         if (g_UsePerspectiveProjection)
         {
@@ -443,34 +462,44 @@ int main(int argc, char* argv[])
         // que está "na mão" no modo decoração.
         g_MatrizView = view;
         g_MatrizProjection = projection;
-        Cena_DefinirPosicaoCamera(glm::vec3(Camera_Posicao()));
-        Decoracao_Atualizar(RaioDoCursor(window));
 
-        // Desenhamos a casa, os móveis e o personagem
-        Cena_Desenhar();
-        Personagem_Desenhar();
-
-        // Marcador no chão: onde o jogador clicou (menu aberto) ou para onde
-        // o personagem está indo
-        if (Menu_Aberto() || g_Personagem.tem_destino)
+        if (corrida)
         {
-            glm::vec3 p = Menu_Aberto() ? Menu_Destino() : g_Personagem.destino;
-            glm::mat4 marcador = Matrix_Translate(p.x, 0.01f, p.z) * Matrix_Scale(0.18f, 0.01f, 0.18f);
-            glUniform4f(g_highlight_uniform, 0.10f, 0.75f, 0.20f, 1.0f);
-            Cena_DesenharObjeto("the_sphere", marcador, MAT_UI);
-            glUniform4f(g_highlight_uniform, 0.0f, 0.0f, 0.0f, 0.0f);
+            // Evento bônus: estrada, obstáculos, moedas, carro e placar
+            Corrida_Desenhar();
+            Corrida_DesenharHUD(window);
         }
+        else
+        {
+            Cena_DefinirPosicaoCamera(glm::vec3(Camera_Posicao()));
+            Decoracao_Atualizar(RaioDoCursor(window));
 
-        // Painel de estado (relógio, humor e necessidades) na parte de baixo
-        Necessidades_Desenhar(window);
+            // Desenhamos a casa, os móveis e o personagem
+            Cena_Desenhar();
+            Personagem_Desenhar();
 
-        // Menu "Vir aqui" (2D, por cima da cena)
-        float cursor_x, cursor_y;
-        CursorNDC(window, cursor_x, cursor_y);
-        Menu_Desenhar(window, cursor_x, cursor_y);
+            // Marcador no chão: onde o jogador clicou (menu aberto) ou para onde
+            // o personagem está indo
+            if (Menu_Aberto() || g_Personagem.tem_destino)
+            {
+                glm::vec3 p = Menu_Aberto() ? Menu_Destino() : g_Personagem.destino;
+                glm::mat4 marcador = Matrix_Translate(p.x, 0.01f, p.z) * Matrix_Scale(0.18f, 0.01f, 0.18f);
+                glUniform4f(g_highlight_uniform, 0.10f, 0.75f, 0.20f, 1.0f);
+                Cena_DesenharObjeto("the_sphere", marcador, MAT_UI);
+                glUniform4f(g_highlight_uniform, 0.0f, 0.0f, 0.0f, 0.0f);
+            }
 
-        // Modo atual e controles
-        TextRendering_ShowHUD(window);
+            // Painel de estado (relógio, humor e necessidades) na parte de baixo
+            Necessidades_Desenhar(window);
+
+            // Menu "Vir aqui" (2D, por cima da cena)
+            float cursor_x, cursor_y;
+            CursorNDC(window, cursor_x, cursor_y);
+            Menu_Desenhar(window, cursor_x, cursor_y);
+
+            // Modo atual e controles
+            TextRendering_ShowHUD(window);
+        }
 
 
         // Imprimimos na tela informação sobre o número de quadros renderizados
@@ -644,6 +673,8 @@ void LoadShadersFromFiles()
     g_lamp_color_uniform     = glGetUniformLocation(g_GpuProgramID, "lamp_color");
     g_time_uniform           = glGetUniformLocation(g_GpuProgramID, "time");
     g_tv_on_uniform          = glGetUniformLocation(g_GpuProgramID, "tv_on");
+    g_base_color_uniform     = glGetUniformLocation(g_GpuProgramID, "base_color");
+    g_fog_uniform            = glGetUniformLocation(g_GpuProgramID, "fog");
 
     // Variáveis em "shader_fragment.glsl" para acesso das imagens de textura
     glUseProgram(g_GpuProgramID);
@@ -1167,6 +1198,13 @@ void CursorNDC(GLFWwindow* window, float& x, float& y)
 // Função callback chamada sempre que o usuário aperta algum dos botões do mouse
 void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
 {
+    // Na corrida o mouse não é usado
+    if (Corrida_Ativa())
+    {
+        g_RightMouseButtonPressed = false;
+        return;
+    }
+
     if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
     {
         // Cliques no painel de baixo não atingem a cena
@@ -1244,6 +1282,8 @@ void CursorPosCallback(GLFWwindow* window, double xpos, double ypos)
 // Função callback chamada sempre que o usuário movimenta a "rodinha" do mouse.
 void ScrollCallback(GLFWwindow* window, double xoffset, double yoffset)
 {
+    if (Corrida_Ativa())
+        return;
     Camera_Rodinha((float)yoffset);
 }
 
@@ -1261,6 +1301,16 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mod)
 
     if (action != GLFW_PRESS)
         return;
+
+    // Evento bônus: só as teclas da corrida (Esc encerra, Enter volta para
+    // casa), além de recarregar os shaders
+    if (Corrida_Ativa())
+    {
+        if (key == GLFW_KEY_R)
+            LoadShadersFromFiles();
+        Corrida_Tecla(key);
+        return;
+    }
 
     // ESC: cancela o móvel na mão (modo decoração) ou fecha o jogo.
     if (key == GLFW_KEY_ESCAPE)
@@ -1348,6 +1398,7 @@ void TextRendering_ShowHUD(GLFWwindow* window)
     {
         escreve("MODO JOGO [Tab decoracao]");
         escreve("Clique em movel: acoes   no chao: 'Vir aqui'   no personagem: seguir");
+        escreve("Evento bonus: clique no carro vermelho na rua e escolha 'Dirigir'");
         std::string atividade = Personagem_Atividade();
         if (!atividade.empty())
             escreve("> " + atividade);
