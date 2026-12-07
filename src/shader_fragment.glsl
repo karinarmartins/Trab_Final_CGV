@@ -34,7 +34,20 @@ uniform mat4 projection;
 #define MAT_PEDRA          16
 #define MAT_FOLHAGEM       17
 #define MAT_TELA           18
+#define MAT_ASFALTO        19
+#define MAT_FAIXA          20
+#define MAT_LATARIA        21
+#define MAT_MOEDA          22
+#define MAT_PINTURA        23
 uniform int object_id;
+
+// Cor base de MAT_LATARIA e MAT_PINTURA (carros, cones, placas...), em
+// espaço linear
+uniform vec3 base_color;
+
+// Neblina (evento bônus): rgb = cor da neblina (espaço linear), a = densidade.
+// a = 0 desliga a neblina (cena da casa).
+uniform vec4 fog;
 
 // Tamanho real (em metros) da peça sendo desenhada. Usado para repetir a
 // textura conforme o tamanho, em vez de esticar a imagem.
@@ -235,6 +248,45 @@ void main()
         Kd = texture(TextureImage5, ProjecaoPlanar(0.3)).rgb * vec3(0.25, 0.22, 0.2);
         modelo = 0;
     }
+    else if (object_id == MAT_ASFALTO)
+    {
+        // Textura procedural: asfalto com grãos finos e manchas maiores.
+        // Usa as coordenadas do MUNDO, então blocos vizinhos da estrada
+        // "emendam" sem costura.
+        vec2 w = position_world.xz;
+        float grao   = Hash(vec3(mod(floor(w * 25.0), 997.0), 0.0));
+        float mancha = Hash(vec3(mod(floor(w * 1.5), 997.0), 1.0));
+        Kd = vec3(0.16, 0.165, 0.17) * (0.80 + 0.25 * grao) * (0.90 + 0.15 * mancha);
+        Ks = vec3(0.06); q = 8.0; modelo = 1;
+    }
+    else if (object_id == MAT_FAIXA)
+    {
+        // Tinta branca levemente gasta
+        vec2 w = position_world.xz;
+        Kd = vec3(0.85, 0.85, 0.80) * (0.88 + 0.12 * Hash(vec3(mod(floor(w * 30.0), 997.0), 2.0)));
+        modelo = 0;
+    }
+    else if (object_id == MAT_LATARIA)
+    {
+        // Pintura automotiva: cor sólida com brilho especular forte (Blinn-Phong)
+        Kd = base_color;
+        Ks = vec3(0.7); q = 90.0; modelo = 1;
+    }
+    else if (object_id == MAT_MOEDA)
+    {
+        // Ouro: Blinn-Phong com especular amarelado, um leve brilho próprio
+        // e um aro mais escuro (raio medido no plano XY do modelo da esfera)
+        float r = length(position_model.xy);
+        float aro = (r > 0.78 && r < 0.88) ? 0.6 : 1.0;
+        Kd = vec3(1.0, 0.75, 0.18) * aro;
+        Ks = vec3(1.0, 0.9, 0.5); q = 40.0; modelo = 1;
+        emissao = vec3(0.55, 0.38, 0.05) * aro;
+    }
+    else if (object_id == MAT_PINTURA)
+    {
+        Kd = base_color;
+        modelo = 0;
+    }
     else if (object_id == MAT_UI)
     {
         // Cor sólida, sem iluminação: a cor vem do uniform "highlight"
@@ -291,6 +343,15 @@ void main()
         }
 
         cor += emissao;
+    }
+
+    // Neblina exponencial quadrática: quanto mais longe da câmera, mais a cor
+    // se aproxima da cor do céu (esconde o fim da estrada infinita)
+    if (fog.a > 0.0)
+    {
+        float d = length(camera_position - p);
+        float f = 1.0 - exp(-(d * fog.a) * (d * fog.a));
+        cor = mix(cor, fog.rgb, f);
     }
 
     // Destaque: mistura a cor final com a cor do destaque

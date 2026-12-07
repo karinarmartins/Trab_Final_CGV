@@ -33,8 +33,12 @@ void  Necessidades_Atualizar(float dt, bool andando);
 float Necessidades_Valor(Necessidade n);
 void  Necessidades_Alterar(Necessidade n, float delta); // limita entre 0 e 1
 
-// Humor geral = média das necessidades (0 a 1)
+// Humor geral = média das necessidades + bônus temporário (0 a 1)
 float Necessidades_Humor();
+
+// Bônus temporário de humor (ex: depois do evento bônus da corrida). Some
+// aos poucos com o passar do tempo do jogo.
+void  Necessidades_BonusHumor(float bonus);
 
 // Hora do jogo
 int   Relogio_Dia();

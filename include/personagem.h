@@ -28,6 +28,7 @@ enum Acao
     ACAO_ASSISTIR_TV, // sofá (liga a TV)
     ACAO_LIGAR_TV,    // televisão (liga/desliga)
     ACAO_LIGAR_LUZ,   // luminária (acende/apaga)
+    ACAO_DIRIGIR,     // carro: começa o evento bônus (corrida)
 };
 
 enum EstadoPersonagem

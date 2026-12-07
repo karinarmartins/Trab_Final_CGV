@@ -101,8 +101,9 @@ void Decoracao_Clique(const Raio& raio)
         return;
     }
 
+    // O carro fica na rua: não é um móvel da decoração
     int i = Cena_MovelAtingido(raio);
-    if (i >= 0)
+    if (i >= 0 && g_Moveis[i].tipo != CARRO)
     {
         g_Carregando  = i;
         g_EhNovo      = false;

@@ -15,6 +15,7 @@ set(SOURCES
   src/necessidades.cpp
   src/ui.cpp
   src/personagem.cpp
+  src/corrida.cpp
   src/correcao.cpp
   src/textrendering.cpp
   src/tiny_obj_loader.cpp

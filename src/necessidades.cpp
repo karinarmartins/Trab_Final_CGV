@@ -11,6 +11,9 @@
 static float g_Valor[NUM_NECESSIDADES];
 static float g_MinutosJogo; // minutos desde o início do dia 1, 00:00
 static int   g_Velocidade = 1;
+static float g_BonusHumor = 0.0f; // soma ao humor; cai BONUS_QUEDA_POR_HORA
+
+static const float BONUS_QUEDA_POR_HORA = 0.05f; // bônus de 0.3 dura ~6 h do jogo
 
 static const char* NOMES[NUM_NECESSIDADES] = {
     "Fome", "Energia", "Bexiga", "Higiene", "Conforto", "Diversao"
@@ -35,6 +38,7 @@ void Necessidades_Inicializar()
     g_Valor[CONFORTO] = 0.75f;
     g_Valor[DIVERSAO] = 0.55f;
     g_MinutosJogo = 8 * 60.0f; // começa às 08:00 do dia 1
+    g_BonusHumor  = 0.0f;
 }
 
 void Necessidades_Atualizar(float dt, bool andando)
@@ -43,6 +47,8 @@ void Necessidades_Atualizar(float dt, bool andando)
     float minutos = dt * g_Velocidade;
     g_MinutosJogo += minutos;
     float horas = minutos / 60.0f;
+
+    g_BonusHumor = std::max(0.0f, g_BonusHumor - BONUS_QUEDA_POR_HORA * horas);
 
     for (int i = 0; i < NUM_NECESSIDADES; ++i)
     {
@@ -68,7 +74,12 @@ float Necessidades_Humor()
     float soma = 0.0f;
     for (int i = 0; i < NUM_NECESSIDADES; ++i)
         soma += g_Valor[i];
-    return soma / NUM_NECESSIDADES;
+    return std::min(1.0f, soma / NUM_NECESSIDADES + g_BonusHumor);
+}
+
+void Necessidades_BonusHumor(float bonus)
+{
+    g_BonusHumor = std::min(0.5f, g_BonusHumor + bonus);
 }
 
 int Relogio_Dia()    { return (int)(g_MinutosJogo / (24 * 60)) + 1; }

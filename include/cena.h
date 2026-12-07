@@ -28,6 +28,7 @@ enum TipoMovel
     LUMINARIA,  // a esfera no topo é a fonte de luz da lâmpada
     ESTATUA,    // coelho (malha complexa) em cima da mesa
     TELEVISAO,
+    CARRO,      // carro do personagem, estacionado na rua (evento bônus)
     NUM_TIPOS_MOVEL
 };
 
@@ -61,6 +62,11 @@ enum Material
     MAT_PEDRA          = 16, // calçada
     MAT_FOLHAGEM       = 17, // árvores e arbustos (billboards)
     MAT_TELA           = 18, // tela da televisão
+    MAT_ASFALTO        = 19, // rua (textura procedural)
+    MAT_FAIXA          = 20, // tinta branca das faixas da rua
+    MAT_LATARIA        = 21, // pintura brilhante do carro (cor em base_color)
+    MAT_MOEDA          = 22, // moedas douradas do evento bônus
+    MAT_PINTURA        = 23, // cor sólida com iluminação (cor em base_color)
 };
 
 // Lista de todos os móveis da casa. Pode ser alterada em tempo de execução.
@@ -158,5 +164,7 @@ extern GLint g_lamp_color_uniform;
 extern GLint g_highlight_uniform;
 extern GLint g_time_uniform;
 extern GLint g_tv_on_uniform;
+extern GLint g_base_color_uniform; // cor de MAT_LATARIA e MAT_PINTURA
+extern GLint g_fog_uniform;        // neblina: rgb = cor, a = densidade (0 = sem)
 
 #endif // _CENA_H
