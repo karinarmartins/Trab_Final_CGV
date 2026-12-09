@@ -1,5 +1,7 @@
 // Desenho 2D por cima da cena. Veja ui.h.
 
+#include <algorithm>
+#include <vector>
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
@@ -57,6 +59,65 @@ float UI_AlturaLinha(GLFWwindow* window)
 float UI_LarguraCaractere(GLFWwindow* window)
 {
     return TextRendering_CharWidth(window);
+}
+
+// ---------------------------------------------------------------------------
+// Avisos rápidos
+
+struct Aviso
+{
+    std::string texto;
+    bool        bom;
+    float       tempo; // segundos desde que apareceu
+};
+
+static std::vector<Aviso> g_Avisos;
+static const float DURACAO_AVISO = 3.0f;
+
+void UI_Aviso(const std::string& texto, bool bom)
+{
+    g_Avisos.push_back({ texto, bom, 0.0f });
+    if (g_Avisos.size() > 4)
+        g_Avisos.erase(g_Avisos.begin());
+}
+
+void UI_DesenharAvisos(GLFWwindow* window, float dt)
+{
+    for (Aviso& a : g_Avisos)
+        a.tempo += dt;
+    g_Avisos.erase(std::remove_if(g_Avisos.begin(), g_Avisos.end(),
+                                  [](const Aviso& a) { return a.tempo > DURACAO_AVISO; }),
+                   g_Avisos.end());
+    if (g_Avisos.empty())
+        return;
+
+    float lh = UI_AlturaLinha(window);
+    float cw = UI_LarguraCaractere(window);
+
+    // Um embaixo do outro, logo acima do meio da tela. Cada aviso sobe um
+    // pouco e desbota no último meio segundo (mistura com o fundo).
+    UI_Comecar();
+    for (size_t i = 0; i < g_Avisos.size(); ++i)
+    {
+        const Aviso& a = g_Avisos[i];
+        float y = 0.35f - 1.6f * lh * i + 0.05f * a.tempo / DURACAO_AVISO;
+        float meia = 0.5f * cw * (a.texto.size() + 3);
+        float some = std::min(1.0f, (DURACAO_AVISO - a.tempo) / 0.5f);
+        glm::vec3 fundo = a.bom ? glm::vec3(0.78f, 0.93f, 0.78f) : glm::vec3(0.98f, 0.78f, 0.75f);
+        glm::vec3 borda = a.bom ? glm::vec3(0.15f, 0.50f, 0.20f) : glm::vec3(0.60f, 0.15f, 0.12f);
+        glm::vec3 claro(0.95f);
+        UI_Retangulo(-meia - 0.006f, y - 0.65f * lh - 0.008f, meia + 0.006f, y + 0.65f * lh + 0.008f,
+                     glm::mix(claro, borda, some));
+        UI_Retangulo(-meia, y - 0.65f * lh, meia, y + 0.65f * lh, glm::mix(claro, fundo, some));
+    }
+    UI_Terminar();
+
+    for (size_t i = 0; i < g_Avisos.size(); ++i)
+    {
+        const Aviso& a = g_Avisos[i];
+        float y = 0.35f - 1.6f * lh * i + 0.05f * a.tempo / DURACAO_AVISO;
+        UI_Texto(window, a.texto, -0.5f * cw * a.texto.size(), y);
+    }
 }
 
 void UI_Cursor(GLFWwindow* window, float& x, float& y)

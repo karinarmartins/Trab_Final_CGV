@@ -28,4 +28,10 @@ float UI_LarguraCaractere(GLFWwindow* window);
 // Posição do cursor em NDC
 void UI_Cursor(GLFWwindow* window, float& x, float& y);
 
+// Avisos rápidos no meio da tela ("+50 moedas", "Moedas insuficientes"...).
+// Cada aviso aparece por alguns segundos e some aos poucos (baseado em dt).
+// "bom" = fundo verde; senão, fundo vermelho.
+void UI_Aviso(const std::string& texto, bool bom);
+void UI_DesenharAvisos(GLFWwindow* window, float dt);
+
 #endif // _UI_H

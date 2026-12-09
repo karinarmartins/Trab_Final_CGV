@@ -1,20 +1,55 @@
-Texturas (pasta data/textures/):
+Texturas (pasta data/textures/) - todas da coleção hand-painted do OpenGameArt.org
 
-Poly Haven (licença CC0):
-https://polyhaven.com/a/red_brick             -> red_brick_diff_1k.jpg (paredes externas)
-https://polyhaven.com/a/laminate_floor_02     -> laminate_floor_02_diff_1k.jpg (piso sala/quarto)
-https://polyhaven.com/a/floor_tiles_06        -> floor_tiles_06_diff_1k.jpg (piso banheiro)
-https://polyhaven.com/a/painted_plaster_wall  -> painted_plaster_wall_diff_1k.jpg (paredes internas)
-https://polyhaven.com/a/wood_table_001        -> wood_table_001_diff_1k.jpg (móveis de madeira, portas)
-https://polyhaven.com/a/fabric_pattern_07     -> fabric_pattern_07_col_1_1k.jpg (sofá, cama, roupa)
-https://polyhaven.com/a/rocky_terrain_02      -> rocky_terrain_02_diff_1k.jpg (não usada atualmente)
+"Big pack of hand painted tiling textures", por drummyfish - licença CC0 (domínio público)
+https://opengameart.org/content/big-pack-of-hand-painted-tiling-textures
+  default_wood.png             -> piso da sala e do quarto
+  default_stone_block.png      -> piso do banheiro
+  default_silver_sandstone.png -> paredes internas (tingida de creme no shader)
+  default_brick.png            -> paredes externas
+  default_junglewood.png       -> móveis de madeira e portas
+  wool_red.png                 -> sofá e colchão
+  wool_white.png               -> travesseiros, roupa do personagem e cúpula da luminária
 
-Coleção hand-painted do OpenGameArt.org (mesmas imagens de images/spec/):
-textura_chao.png    -> calçada de pedra e estátua
-textura_gramada.png -> gramado
-textura_arvore.png  -> árvores e arbustos (billboards; o fundo azul é descartado no shader)
-TODO: colocar aqui o link exato de cada imagem no OpenGameArt.
+Imagens do SPEC (images/spec/), também do OpenGameArt:
+  textura_chao.png    -> calçada de pedra e estátua
+  textura_gramada.png -> gramado
+  textura_arvore.png  -> árvores e arbustos (billboards; o fundo azul é descartado no shader)
+  TODO: colocar aqui o link exato de cada uma dessas três imagens no OpenGameArt.
 
 Modelos:
 bunny.obj, sphere.obj, plane.obj -> código base da disciplina (INF01047)
-cube.obj -> cubo unitário gerado para este trabalho
+cube.obj -> cubo unitário gerado para este trabalho (paredes, pisos, portas, personagem)
+
+Móveis (pasta data/models/): "Furniture Kit", por Kenney - licença CC0 (domínio público)
+https://kenney.nl/assets/furniture-kit  (também em https://opengameart.org/content/furniture-kit)
+Convertidos por tools/converter_modelos.py (escala para metros, centralização,
+frente virada para +z e separação das partes por material):
+  mesa.obj        <- table.obj             cadeira.obj   <- chair.obj
+  sofa.obj        <- loungeSofa.obj        cama.obj      <- bedDouble.obj
+  geladeira.obj   <- kitchenFridge.obj     armario.obj   <- kitchenCabinet.obj
+  cozinha_pia.obj <- kitchenSink.obj       vaso.obj      <- toilet.obj
+  pia.obj         <- bathroomSink.obj      luminaria.obj <- lampRoundFloor.obj
+  rack_tv.obj     <- cabinetTelevision.obj televisao.obj <- televisionModern.obj
+  planta.obj      <- plantSmall1.obj
+
+Personagem (data/models/personagem.skin e data/textures/personagem_*, vestido.jpg, sapatos.jpg),
+gerada por tools/converter_personagem_quaternius.py a partir de:
+
+"Universal Base Characters" (versão Standard), por Quaternius - licença CC0 (domínio público)
+https://quaternius.com/packs/universalbasecharacters.html
+Corpo Superhero_Female_FullBody com esqueleto e pesos, cabelo Hair_Long e texturas de pele,
+olhos e cabelo; batom pintado na textura da pele; cabelo tingido no shader.
+
+"Universal Animation Library" (versão Standard), por Quaternius - licença CC0 (domínio público)
+https://quaternius.com/packs/universalanimationlibrary.html
+Clips Idle_Loop, Walk_Loop, Sitting_Enter, Sitting_Idle_Loop, Sitting_Exit, Interact e Death01
+(UAL1_Standard.glb), transferidos para o esqueleto da personagem; a velocidade de caminhada
+vem da versão com root motion (UAL1_Standard_RM.glb).
+
+Vestido: por olenash-3dartist (CGTrader) - https://www.cgtrader.com/designers/olenash-3dartist
+Exportado do CLO3D; ajustado ao corpo pelo script (tecido afastado da pele e corpete justo)
+e preso ao esqueleto.
+
+Sandálias de salto: do modelo gratuito "Babydoll Lingerie Shoes" (CGTrader), só os sapatos -
+https://www.cgtrader.com/free-3d-models/character/clothing/babydoll-lingerie-shoes-1049165c-5b5e-46e3-9280-271a0297630b
+Escaladas e giradas para o pé da personagem na pose de salto; tingidas de vermelho no shader.

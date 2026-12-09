@@ -6,6 +6,14 @@ layout (location = 0) in vec4 model_coefficients;
 layout (location = 1) in vec4 normal_coefficients;
 layout (location = 2) in vec2 texture_coefficients;
 
+// Animação esquelética (só a personagem; veja esqueleto.cpp): índices dos
+// até 4 ossos que influenciam o vértice e o peso de cada um
+layout (location = 3) in vec4 bone_ids;
+layout (location = 4) in vec4 bone_weights;
+#define MAX_OSSOS 65
+uniform bool skinned;
+uniform mat4 bones[MAX_OSSOS]; // pose de repouso (bind) -> pose atual, por osso
+
 // Matrizes computadas no código C++ e enviadas para a GPU
 uniform mat4 model;
 uniform mat4 view;
@@ -37,14 +45,29 @@ out vec3 gouraud_specular;
 
 void main()
 {
-    gl_Position = projection * view * model * model_coefficients;
+    vec4 p = model_coefficients;
+    vec4 n = normal_coefficients;
 
-    position_world = model * model_coefficients;
-    position_model = model_coefficients;
+    if (skinned)
+    {
+        // Linear blend skinning: média das matrizes dos ossos do vértice,
+        // ponderada pelos pesos
+        mat4 S = bone_weights.x * bones[int(bone_ids.x)]
+               + bone_weights.y * bones[int(bone_ids.y)]
+               + bone_weights.z * bones[int(bone_ids.z)]
+               + bone_weights.w * bones[int(bone_ids.w)];
+        p = S * vec4(model_coefficients.xyz, 1.0);
+        n = S * vec4(normal_coefficients.xyz, 0.0);
+    }
 
-    normal = inverse(transpose(model)) * normal_coefficients;
+    gl_Position = projection * view * model * p;
+
+    position_world = model * p;
+    position_model = p;
+
+    normal = inverse(transpose(model)) * n;
     normal.w = 0.0;
-    normal_model = normal_coefficients;
+    normal_model = n;
     normal_model.w = 0.0;
 
     texcoords = texture_coefficients;

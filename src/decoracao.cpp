@@ -3,6 +3,9 @@
 #include "decoracao.h"
 #include "cena.h" // inclui glad, que precisa vir antes do GLFW
 #include "personagem.h"
+#include "loja.h"
+#include "missoes.h"
+#include "ui.h"
 
 #include <GLFW/glfw3.h>
 
@@ -25,10 +28,30 @@ static bool PosicaoValida(int i)
 {
     if (!Cena_PosicaoValida(i))
         return false;
-    if (g_Moveis[i].tipo == ESTATUA)
+    if (Cena_EhEnfeite(g_Moveis[i].tipo))
         return true;
     glm::vec3 centro = g_Personagem.posicao + glm::vec3(0.0f, 0.5f, 0.0f);
     return !Intersecao_Esfera_AABB(centro, 0.3f, Cena_AABBDoMovel(g_Moveis[i]));
+}
+
+static void Soltar();
+
+// O móvel na mão é soltado: se for novo, é pago agora
+static void Confirmar()
+{
+    if (g_EhNovo)
+    {
+        TipoMovel tipo = g_Moveis[g_Carregando].tipo;
+        int preco = Loja_Preco(tipo);
+        if (!Loja_Gastar(preco))
+        {
+            UI_Aviso("Moedas insuficientes", false);
+            return;
+        }
+        UI_Aviso("Comprou " + Loja_Nome(tipo) + " por " + std::to_string(preco) + " moedas", true);
+        Missoes_EventoCompra(tipo);
+    }
+    Soltar();
 }
 
 static void Soltar()
@@ -79,8 +102,8 @@ void Decoracao_Atualizar(const Raio& raio)
         Movel& m = g_Moveis[g_Carregando];
         m.posicao = glm::vec3(p.x, 0.0f, p.z);
 
-        // A estátua fica em cima do móvel que estiver embaixo dela
-        if (m.tipo == ESTATUA)
+        // Enfeites (estátua, vaso) ficam em cima do móvel que estiver embaixo
+        if (Cena_EhEnfeite(m.tipo))
             m.posicao.y = Cena_AlturaApoio(p.x, p.z, g_Carregando);
     }
 
@@ -97,12 +120,13 @@ void Decoracao_Clique(const Raio& raio)
     {
         // Só solta se a posição for válida
         if (PosicaoValida(g_Carregando))
-            Soltar();
+            Confirmar();
         return;
     }
 
+    // O carro fica na rua: não é um móvel da decoração
     int i = Cena_MovelAtingido(raio);
-    if (i >= 0)
+    if (i >= 0 && g_Moveis[i].tipo != CARRO)
     {
         g_Carregando  = i;
         g_EhNovo      = false;
@@ -123,24 +147,52 @@ void Decoracao_Tecla(int key, const Raio& raio)
         if (key == GLFW_KEY_ESCAPE) Cancelar();
         if (key == GLFW_KEY_DELETE || key == GLFW_KEY_BACKSPACE)
         {
-            g_Moveis.erase(g_Moveis.begin() + g_Carregando);
+            if (g_EhNovo)
+            {
+                Cancelar(); // ainda não foi pago: só devolve
+                return;
+            }
+            // Vende o móvel por metade do preço
+            int i = g_Carregando;
+            TipoMovel tipo = g_Moveis[i].tipo;
+            int valor = Loja_PrecoVenda(tipo);
+            Loja_Ganhar(valor);
+            UI_Aviso("Vendeu " + Loja_Nome(tipo) + ": +" + std::to_string(valor) + " moedas", true);
+            g_Moveis.erase(g_Moveis.begin() + i);
+            Personagem_MovelRemovido(i);
             Soltar();
         }
         return;
     }
 
-    // Teclas 0..9: cria um móvel novo sob o cursor
+    // Teclas 0..9: atalhos do catálogo da loja
     if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9)
     {
-        static const TipoMovel tipos[10] = {
-            TELEVISAO, MESA, CADEIRA, SOFA, CAMA, GELADEIRA, BALCAO, VASO_SANITARIO, PIA, LUMINARIA
-        };
-        glm::vec3 p(0.0f);
-        PontoNoChao(raio, p);
-
-        g_Moveis.push_back({ tipos[key - GLFW_KEY_0], glm::vec3(p.x, 0.0f, p.z), 0.0f });
-        g_Carregando = (int)g_Moveis.size() - 1;
-        g_EhNovo     = true;
-        Decoracao_Atualizar(raio);
+        int tipo = Loja_ItemDaTecla(key - GLFW_KEY_0);
+        if (tipo >= 0)
+            Decoracao_Comprar(tipo, raio);
     }
+}
+
+void Decoracao_Comprar(int tipo_int, const Raio& raio)
+{
+    TipoMovel tipo = (TipoMovel)tipo_int;
+    if (!g_ModoDecoracao)
+        return;
+    Cancelar(); // troca o móvel novo que estava na mão (ou devolve o antigo ao lugar)
+
+    int preco = Loja_Preco(tipo);
+    if (preco > Loja_Moedas())
+    {
+        UI_Aviso(Loja_Nome(tipo) + " custa " + std::to_string(preco) + " moedas (voce tem " +
+                 std::to_string(Loja_Moedas()) + ")", false);
+        return;
+    }
+
+    glm::vec3 p(0.0f);
+    PontoNoChao(raio, p);
+    g_Moveis.push_back({ tipo, glm::vec3(p.x, 0.0f, p.z), 0.0f });
+    g_Carregando = (int)g_Moveis.size() - 1;
+    g_EhNovo     = true;
+    Decoracao_Atualizar(raio);
 }
