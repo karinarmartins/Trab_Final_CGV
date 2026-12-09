@@ -8,6 +8,7 @@
 // móvel no modo decoração basta alterar "posicao" ou "rotacao_y" dele em
 // g_Moveis; todas as partes acompanham.
 
+#include <string>
 #include <vector>
 #include <glm/vec3.hpp>
 #include <glm/mat4x4.hpp>
@@ -28,6 +29,8 @@ enum TipoMovel
     LUMINARIA,  // a esfera no topo é a fonte de luz da lâmpada
     ESTATUA,    // coelho (malha complexa) em cima da mesa
     TELEVISAO,
+    VASO_PLANTA, // enfeite em cima da mesa
+    CARRO,       // carro do personagem, estacionado na rua (evento bônus)
     NUM_TIPOS_MOVEL
 };
 
@@ -61,7 +64,22 @@ enum Material
     MAT_PEDRA          = 16, // calçada
     MAT_FOLHAGEM       = 17, // árvores e arbustos (billboards)
     MAT_TELA           = 18, // tela da televisão
+    MAT_SOMBRA         = 19, // sombra de contato (disco semitransparente no chão)
+    MAT_PLANTA         = 20, // folhas dos vasos de planta
+    MAT_CABELO         = 21, // cabelo do personagem
+    MAT_OLHO           = 22, // olhos da personagem (textura)
+    MAT_SAPATO         = 23, // sandálias da personagem (textura)
+    MAT_VESTIDO        = 24, // vestido da personagem (textura)
+    MAT_ASFALTO        = 25, // rua (textura procedural)
+    MAT_FAIXA          = 26, // tinta branca das faixas da rua
+    MAT_LATARIA        = 27, // pintura brilhante do carro (cor em base_color)
+    MAT_MOEDA          = 28, // moedas douradas do evento bônus
+    MAT_PINTURA        = 29, // cor sólida com iluminação (cor em base_color)
 };
+
+// Enfeites (estátua, vaso de planta) ficam em cima de outros móveis e não
+// são obstáculos.
+bool Cena_EhEnfeite(TipoMovel tipo);
 
 // Lista de todos os móveis da casa. Pode ser alterada em tempo de execução.
 extern std::vector<Movel> g_Moveis;
@@ -142,10 +160,15 @@ float Cena_DistanciaAteParede(const Raio& r, float max_dist);
 void Cena_DesenharCaixa(const glm::mat4& base, int material, glm::vec3 min, glm::vec3 max);
 void Cena_DesenharObjeto(const char* nome, const glm::mat4& model, int material);
 
+// Sombra de contato: elipse escura e suave no chão, centrada em (x, z), com
+// raios rx e rz. Dá a sensação de que o objeto está apoiado no chão.
+void Cena_DesenharSombra(float x, float z, float rx, float rz);
+
 // ---------------------------------------------------------------------------
 // Definidos em main.cpp e usados pela cena.
 void DrawVirtualObject(const char* object_name);
 void GetVirtualObjectBBox(const char* object_name, glm::vec3& bbox_min, glm::vec3& bbox_max);
+std::vector<std::string> ObjetosComPrefixo(const std::string& prefixo); // nomes em g_VirtualScene
 
 extern GLint g_model_uniform;
 extern GLint g_object_id_uniform;
@@ -158,5 +181,8 @@ extern GLint g_lamp_color_uniform;
 extern GLint g_highlight_uniform;
 extern GLint g_time_uniform;
 extern GLint g_tv_on_uniform;
+extern GLint g_fog_color_uniform;
+extern GLint g_base_color_uniform; // cor de MAT_LATARIA e MAT_PINTURA
+extern GLint g_fog_uniform;        // neblina da corrida: rgb = cor, a = densidade (0 = sem)
 
 #endif // _CENA_H

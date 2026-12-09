@@ -6,7 +6,7 @@
 //   - Clique em um móvel: menu com as ações dele (comer, dormir, ...). O
 //     personagem anda até o móvel e executa a animação da ação, que
 //     recupera a necessidade correspondente.
-//   - Setas (ou WASD na câmera do personagem): anda na direção pressionada.
+// O personagem é controlado só pelo mouse (não anda pelo teclado).
 // Paredes, plantas e móveis bloqueiam o caminho (teste esfera x caixa); ao
 // bater, o personagem tenta "deslizar" ao longo do obstáculo.
 
@@ -28,6 +28,7 @@ enum Acao
     ACAO_ASSISTIR_TV, // sofá (liga a TV)
     ACAO_LIGAR_TV,    // televisão (liga/desliga)
     ACAO_LIGAR_LUZ,   // luminária (acende/apaga)
+    ACAO_DIRIGIR,     // carro: começa o evento bônus (corrida)
 };
 
 enum EstadoPersonagem
@@ -54,6 +55,8 @@ struct Personagem
     InfoInteracao info;
     float         tempo_acao;    // segundos desde o início da ação
     float         pose;          // 0 = em pé, 1 = na pose da ação (animado com dt)
+
+    float         tempo_morte;   // segundos desde que morreu (animação de queda)
 };
 
 extern Personagem g_Personagem;
@@ -70,12 +73,15 @@ std::string       Personagem_NomeAcao(Acao acao);
 // Manda o personagem andar até o móvel e executar a ação.
 void Personagem_IniciarAcao(Acao acao, int movel);
 
+// Avisa que o móvel de índice "indice" foi retirado de g_Moveis (vendido):
+// se o personagem estava usando ou indo usar esse móvel, ele para.
+void Personagem_MovelRemovido(int indice);
+
 // Texto da atividade atual ("Dormindo", "Comendo"...) ou "" se nenhuma.
 std::string Personagem_Atividade();
 
-// Atualiza posição, ação e animação. "entrada" é a direção (x, z) no mundo
-// pedida pelo teclado, ou (0, 0) se nenhuma tecla está pressionada.
-void Personagem_Atualizar(float dt, glm::vec2 entrada);
+// Atualiza posição, ação e animação (tudo baseado em delta t).
+void Personagem_Atualizar(float dt);
 
 // Caixa do personagem (para clicar nele com o mouse)
 AABB Personagem_AABB();

@@ -24,6 +24,7 @@ enum Necessidade
     NUM_NECESSIDADES
 };
 
+// Começa (ou recomeça, depois da morte) com necessidades e saúde iniciais.
 void  Necessidades_Inicializar();
 
 // Avança o relógio e diminui as necessidades (baseado em delta t).
@@ -33,13 +34,25 @@ void  Necessidades_Atualizar(float dt, bool andando);
 float Necessidades_Valor(Necessidade n);
 void  Necessidades_Alterar(Necessidade n, float delta); // limita entre 0 e 1
 
-// Humor geral = média das necessidades (0 a 1)
+// Humor geral = média das necessidades + bônus temporário (0 a 1)
 float Necessidades_Humor();
+
+// Bônus temporário de humor (ex: depois do evento bônus da corrida). Some
+// aos poucos com o passar do tempo do jogo.
+void  Necessidades_BonusHumor(float bonus);
+
+// Saúde (0 a 1), estilo bichinho virtual: cai enquanto alguma necessidade
+// está zerada (mais rápido quanto mais necessidades zeradas) e se recupera
+// devagar quando o personagem está bem cuidado. Saúde zero = morte.
+float       Necessidades_Saude();
+bool        Necessidades_Morto();
+const char* Necessidades_CausaMorte(); // ex: "fome", "exaustao"
 
 // Hora do jogo
 int   Relogio_Dia();
 int   Relogio_Hora();
 int   Relogio_Minuto();
+float Relogio_MinutosTotais();       // minutos do jogo desde o dia 1, 00:00
 int   Relogio_Velocidade();          // 1, 10 ou 60
 void  Relogio_AlternarVelocidade();
 

@@ -11,9 +11,14 @@
 //   - Q / E: gira o móvel 90 graus -> ROTAÇÃO em torno do eixo Y.
 //   - Clique esquerdo de novo: solta o móvel, se a posição for válida
 //     (verde). Em vermelho = colide com parede/móvel, não pode soltar.
-//   - Teclas 0 a 9: cria um móvel novo sob o cursor (já "na mão").
-//   - Delete: remove o móvel que está na mão.
-//   - Esc: cancela (o móvel volta para onde estava; um móvel novo some).
+//   - Catálogo da loja (lateral direita) ou teclas 0 a 9: compra um móvel
+//     novo, que aparece sob o cursor (já "na mão"). Ele é pago ao ser
+//     solto (veja loja.h).
+//   - Delete: vende o móvel que está na mão (metade do preço); um móvel
+//     recém-comprado e ainda não solto é só devolvido.
+//   - Esc: cancela (o móvel volta para onde estava; um móvel novo some,
+//     sem custo).
+// O carro fica na rua e não faz parte da decoração.
 
 #include "collisions.h"
 
@@ -26,5 +31,8 @@ bool Decoracao_Carregando();
 void Decoracao_Clique(const Raio& raio);
 void Decoracao_Atualizar(const Raio& raio); // todo quadro
 void Decoracao_Tecla(int key, const Raio& raio);
+
+// Começa a compra de um móvel do catálogo (fica na mão do jogador).
+void Decoracao_Comprar(int tipo, const Raio& raio); // tipo = TipoMovel
 
 #endif // _DECORACAO_H

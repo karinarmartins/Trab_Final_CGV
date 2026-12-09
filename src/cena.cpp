@@ -9,13 +9,16 @@
 // A porta de entrada fica na parede sul (z = 4) e dá para a calçada.
 
 #include <cmath>
+#include <cstdio>
 #include <algorithm>
+#include <string>
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include "cena.h"
 #include "matrices.h"
 #include "necessidades.h" // relógio do jogo (ciclo do dia)
+#include "corrida.h"      // modelo do carro
 
 std::vector<Movel> g_Moveis;
 int  g_MovelDestacado = -1;
@@ -64,8 +67,6 @@ static const AABB AREA_INTERNA = { glm::vec3(-6.0f, -1.0f, -4.0f), glm::vec3(6.0
 static const float ALTURA_PAREDE = 2.6f;
 static const float PI = 3.14159265f;
 
-// Altura do centro da lâmpada da luminária, em coordenadas locais do móvel.
-static const float ALTURA_LAMPADA = 1.65f;
 
 static float g_TempoCena = 0.0f; // usado na imagem animada da TV
 
@@ -105,6 +106,19 @@ static void Caixa(const glm::mat4& base, int material, glm::vec3 min, glm::vec3 
     Cena_DesenharCaixa(base, material, min, max);
 }
 
+void Cena_DesenharSombra(float x, float z, float rx, float rz)
+{
+    // Esfera bem achatada, 6 mm acima do piso. Desenhada com transparência
+    // (blending) e sem escrever no Z-buffer, para não esconder nada.
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glm::mat4 model = Matrix_Translate(x, 0.006f, z) * Matrix_Scale(rx, 0.001f, rz);
+    Cena_DesenharObjeto("the_sphere", model, MAT_SOMBRA);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+}
+
 // Peça fixa: guardada na lista (é desenhada depois, em DesenharCasa)
 static void Caixa(int material, glm::vec3 min, glm::vec3 max)
 {
@@ -140,6 +154,12 @@ static void ConstruirCasa()
     // Calçada de pedra: caminho da porta de entrada até a rua e passeio da rua
     Caixa(MAT_PEDRA, glm::vec3(-3.3f,  -0.06f, 4.2f),  glm::vec3(-1.7f, -0.005f, 10.0f));
     Caixa(MAT_PEDRA, glm::vec3(-30.0f, -0.06f, 10.0f), glm::vec3(30.0f, -0.005f, 11.6f));
+
+    // Rua de asfalto depois da calçada, com a faixa central tracejada. O
+    // carro do personagem fica estacionado nela (evento bônus).
+    Caixa(MAT_ASFALTO, glm::vec3(-30.0f, -0.06f, 11.6f), glm::vec3(30.0f, -0.007f, 17.6f));
+    for (float x = -29.0f; x < 29.0f; x += 4.0f)
+        Caixa(MAT_FAIXA, glm::vec3(x, -0.03f, 14.52f), glm::vec3(x + 2.0f, -0.002f, 14.68f));
 
     // Pisos
     Caixa(MAT_PISO_MADEIRA, glm::vec3(-6.0f, -0.05f, -4.0f), glm::vec3(1.0f, 0.0f, 4.0f)); // sala + cozinha
@@ -291,95 +311,148 @@ static void DesenharPlantas()
 }
 
 // ---------------------------------------------------------------------------
-// Móveis. Cada um é desenhado em coordenadas locais: base no chão (y = 0),
-// centrado em x = z = 0 e com a "frente" virada para +z.
+// Móveis: modelos 3D (malhas poligonais) do Furniture Kit da Kenney,
+// convertidos por tools/converter_modelos.py para data/models/. Cada arquivo
+// foi separado em objetos por material ("sofa_carpet", "sofa_wood"...), e
+// cada material recebe uma das texturas do jogo (veja MaterialDaParte).
+//
+// Coordenadas locais de cada móvel: base no chão (y = 0), centrado em
+// x = z = 0 e com a "frente" virada para +z.
 
-static void DesenharMesa(const glm::mat4& M)
+struct ParteModelo
 {
-    Caixa(M, MAT_MADEIRA, glm::vec3(-0.70f, 0.72f, -0.45f), glm::vec3(0.70f, 0.77f, 0.45f)); // tampo
-    for (int sx = -1; sx <= 1; sx += 2)
-        for (int sz = -1; sz <= 1; sz += 2)
+    std::string objeto;   // nome em g_VirtualScene
+    int         material; // material do jogo usado para desenhar a parte
+};
+
+struct ModeloDoMovel
+{
+    std::vector<ParteModelo> partes;
+    glm::mat4                deslocamento; // posição do modelo dentro do móvel
+    std::string              nome;
+};
+
+static std::vector<ModeloDoMovel> g_Modelos[NUM_TIPOS_MOVEL];
+static AABB  g_CaixaLocal[NUM_TIPOS_MOVEL];
+static float g_AlturaLampada = 1.65f; // centro da cúpula da luminária
+static float g_AlturaColchao = 0.5f;  // topo do colchão da cama
+static AABB  g_CaixaTela;            // tela do aparelho de TV (no sistema do móvel TELEVISAO)
+
+bool Cena_EhEnfeite(TipoMovel tipo)
+{
+    return tipo == ESTATUA || tipo == VASO_PLANTA;
+}
+
+// Material do jogo para cada material da Kenney
+static int MaterialDaParte(const std::string& kenney)
+{
+    if (kenney == "wood" || kenney == "woodDark")     return MAT_MADEIRA;
+    if (kenney == "carpet" || kenney == "carpetDarker" || kenney == "fur") return MAT_TECIDO;
+    if (kenney == "carpetWhite")                      return MAT_TECIDO_CLARO;
+    if (kenney == "_defaultMat")                      return MAT_CERAMICA;
+    if (kenney == "lamp")                             return MAT_LAMPADA;
+    if (kenney == "plant")                            return MAT_PLANTA;
+    return MAT_METAL; // metal, metalDark, metalLight, glass
+}
+
+// Caixa (no sistema do móvel) de todas as partes de um modelo
+static AABB CaixaDoModelo(const ModeloDoMovel& md)
+{
+    AABB res = { glm::vec3(1e30f), glm::vec3(-1e30f) };
+    for (const ParteModelo& p : md.partes)
+    {
+        glm::vec3 bmin, bmax;
+        GetVirtualObjectBBox(p.objeto.c_str(), bmin, bmax);
+        for (int i = 0; i < 8; ++i)
         {
-            glm::vec3 c(sx * 0.62f, 0.0f, sz * 0.37f);
-            Caixa(M, MAT_MADEIRA, c + glm::vec3(-0.03f, 0.0f, -0.03f), c + glm::vec3(0.03f, 0.72f, 0.03f));
+            glm::vec4 c((i & 1) ? bmax.x : bmin.x, (i & 2) ? bmax.y : bmin.y, (i & 4) ? bmax.z : bmin.z, 1.0f);
+            glm::vec3 w = glm::vec3(md.deslocamento * c);
+            res.min = glm::min(res.min, w);
+            res.max = glm::max(res.max, w);
         }
+    }
+    return res;
 }
 
-static void DesenharCadeira(const glm::mat4& M)
+static ModeloDoMovel Modelo(const std::string& nome, glm::mat4 deslocamento = Matrix_Identity())
 {
-    Caixa(M, MAT_MADEIRA, glm::vec3(-0.22f, 0.43f, -0.22f), glm::vec3(0.22f, 0.47f, 0.22f)); // assento
-    Caixa(M, MAT_MADEIRA, glm::vec3(-0.22f, 0.47f, -0.22f), glm::vec3(0.22f, 0.95f, -0.18f)); // encosto
-    for (int sx = -1; sx <= 1; sx += 2)
-        for (int sz = -1; sz <= 1; sz += 2)
+    ModeloDoMovel md;
+    md.nome = nome;
+    md.deslocamento = deslocamento;
+    for (const std::string& objeto : ObjetosComPrefixo(nome + "_"))
+        md.partes.push_back({ objeto, MaterialDaParte(objeto.substr(nome.size() + 1)) });
+    return md;
+}
+
+static void PrepararModelos()
+{
+    for (int t = 0; t < NUM_TIPOS_MOVEL; ++t)
+        g_Modelos[t].clear();
+
+    g_Modelos[MESA].push_back(Modelo("mesa"));
+    g_Modelos[CADEIRA].push_back(Modelo("cadeira"));
+    g_Modelos[SOFA].push_back(Modelo("sofa"));
+    g_Modelos[CAMA].push_back(Modelo("cama"));
+    g_Modelos[GELADEIRA].push_back(Modelo("geladeira"));
+    g_Modelos[VASO_SANITARIO].push_back(Modelo("vaso"));
+    g_Modelos[PIA].push_back(Modelo("pia"));
+    g_Modelos[LUMINARIA].push_back(Modelo("luminaria"));
+    g_Modelos[VASO_PLANTA].push_back(Modelo("planta"));
+
+    // Balcão da cozinha: armário + pia de cozinha lado a lado
+    g_Modelos[BALCAO].push_back(Modelo("armario",     Matrix_Translate(-0.43f, 0.0f, 0.0f)));
+    g_Modelos[BALCAO].push_back(Modelo("cozinha_pia", Matrix_Translate( 0.43f, 0.0f, 0.0f)));
+
+    // Televisão: rack + aparelho em cima dele
+    ModeloDoMovel rack = Modelo("rack_tv");
+    float altura_rack = CaixaDoModelo(rack).max.y;
+    g_Modelos[TELEVISAO].push_back(rack);
+    // O modelo da TV vem com a tela virada para -z (o suporte fica em +z);
+    // giramos 180 graus para a tela ficar na frente do móvel (+z), como o rack
+    ModeloDoMovel tv = Modelo("televisao", Matrix_Translate(0.0f, altura_rack, -0.05f) * Matrix_Rotate_Y(PI));
+    g_Modelos[TELEVISAO].push_back(tv);
+
+    // Caixa só da tela (a parte "televisao_metal" do modelo), onde fica a
+    // placa com a imagem animada
+    ModeloDoMovel so_tela = tv;
+    so_tela.partes.clear();
+    for (const ParteModelo& p : tv.partes)
+        if (p.objeto == "televisao_metal")
+            so_tela.partes.push_back(p);
+    g_CaixaTela = so_tela.partes.empty() ? CaixaDoModelo(tv) : CaixaDoModelo(so_tela);
+
+    // Caixa local de cada tipo = união das caixas dos seus modelos
+    for (int t = 0; t < NUM_TIPOS_MOVEL; ++t)
+    {
+        if (g_Modelos[t].empty())
+            continue;
+        AABB total = { glm::vec3(1e30f), glm::vec3(-1e30f) };
+        for (const ModeloDoMovel& md : g_Modelos[t])
         {
-            glm::vec3 c(sx * 0.19f, 0.0f, sz * 0.19f);
-            Caixa(M, MAT_MADEIRA, c + glm::vec3(-0.02f, 0.0f, -0.02f), c + glm::vec3(0.02f, 0.43f, 0.02f));
+            AABB c = CaixaDoModelo(md);
+            total.min = glm::min(total.min, c.min);
+            total.max = glm::max(total.max, c.max);
         }
-}
+        g_CaixaLocal[t] = total;
+    }
+    g_CaixaLocal[ESTATUA] = { glm::vec3(-0.12f, 0.0f, -0.12f), glm::vec3(0.12f, 0.30f, 0.12f) };
+    g_CaixaLocal[CARRO]   = { glm::vec3(-1.00f, 0.0f, -2.08f), glm::vec3(1.00f, 1.45f, 2.08f) };
 
-static void DesenharSofa(const glm::mat4& M)
-{
-    Caixa(M, MAT_TECIDO, glm::vec3(-1.00f, 0.00f, -0.42f), glm::vec3( 1.00f, 0.42f,  0.42f)); // assento
-    Caixa(M, MAT_TECIDO, glm::vec3(-1.00f, 0.42f, -0.42f), glm::vec3( 1.00f, 0.85f, -0.20f)); // encosto
-    Caixa(M, MAT_TECIDO, glm::vec3(-1.00f, 0.42f, -0.20f), glm::vec3(-0.84f, 0.62f,  0.42f)); // braço esq.
-    Caixa(M, MAT_TECIDO, glm::vec3( 0.84f, 0.42f, -0.20f), glm::vec3( 1.00f, 0.62f,  0.42f)); // braço dir.
-}
-
-static void DesenharCama(const glm::mat4& M)
-{
-    // Cabeceira em -z
-    Caixa(M, MAT_MADEIRA,      glm::vec3(-0.80f, 0.00f, -1.05f), glm::vec3(0.80f, 0.30f,  1.05f)); // estrutura
-    Caixa(M, MAT_MADEIRA,      glm::vec3(-0.80f, 0.00f, -1.12f), glm::vec3(0.80f, 1.00f, -1.05f)); // cabeceira
-    Caixa(M, MAT_TECIDO,       glm::vec3(-0.75f, 0.30f, -1.00f), glm::vec3(0.75f, 0.50f,  1.00f)); // colchão
-    Caixa(M, MAT_TECIDO_CLARO, glm::vec3(-0.65f, 0.50f, -0.95f), glm::vec3(-0.08f, 0.60f, -0.60f)); // travesseiros
-    Caixa(M, MAT_TECIDO_CLARO, glm::vec3( 0.08f, 0.50f, -0.95f), glm::vec3( 0.65f, 0.60f, -0.60f));
-}
-
-static void DesenharGeladeira(const glm::mat4& M)
-{
-    Caixa(M, MAT_METAL, glm::vec3(-0.35f, 0.00f, -0.35f), glm::vec3(0.35f, 1.80f, 0.35f));
-    Caixa(M, MAT_METAL, glm::vec3( 0.24f, 0.90f,  0.35f), glm::vec3(0.28f, 1.50f, 0.39f)); // puxador
-}
-
-static void DesenharBalcao(const glm::mat4& M)
-{
-    Caixa(M, MAT_MADEIRA,  glm::vec3(-0.90f, 0.00f, -0.30f), glm::vec3(0.90f, 0.85f, 0.30f));
-    Caixa(M, MAT_CERAMICA, glm::vec3(-0.92f, 0.85f, -0.32f), glm::vec3(0.92f, 0.90f, 0.32f)); // bancada
-}
-
-static void DesenharVasoSanitario(const glm::mat4& M)
-{
-    Caixa(M, MAT_CERAMICA, glm::vec3(-0.18f, 0.00f, -0.20f), glm::vec3(0.18f, 0.40f,  0.25f)); // base
-    Caixa(M, MAT_CERAMICA, glm::vec3(-0.20f, 0.40f, -0.30f), glm::vec3(0.20f, 0.75f, -0.12f)); // caixa d'água
-    Caixa(M, MAT_CERAMICA, glm::vec3(-0.19f, 0.40f, -0.12f), glm::vec3(0.19f, 0.43f,  0.27f)); // assento
-}
-
-static void DesenharPia(const glm::mat4& M)
-{
-    Caixa(M, MAT_CERAMICA, glm::vec3(-0.08f, 0.00f, -0.15f), glm::vec3(0.08f, 0.80f, 0.00f)); // coluna
-    Caixa(M, MAT_CERAMICA, glm::vec3(-0.30f, 0.80f, -0.25f), glm::vec3(0.30f, 0.90f, 0.15f)); // cuba
-    Caixa(M, MAT_METAL,    glm::vec3(-0.02f, 0.90f, -0.22f), glm::vec3(0.02f, 1.02f, -0.18f)); // torneira
-    Caixa(M, MAT_METAL,    glm::vec3(-0.02f, 0.98f, -0.18f), glm::vec3(0.02f, 1.02f, -0.06f));
-}
-
-static void DesenharLuminaria(const glm::mat4& M)
-{
-    Caixa(M, MAT_METAL, glm::vec3(-0.15f, 0.00f, -0.15f), glm::vec3(0.15f, 0.03f, 0.15f)); // pé
-    Caixa(M, MAT_METAL, glm::vec3(-0.02f, 0.03f, -0.02f), glm::vec3(0.02f, ALTURA_LAMPADA - 0.1f, 0.02f)); // haste
-
-    // Cúpula: esfera (sphere.obj tem raio 1). Apagada = sem brilho próprio.
-    glm::mat4 model = M * Matrix_Translate(0.0f, ALTURA_LAMPADA, 0.0f) * Matrix_Scale(0.15f, 0.15f, 0.15f);
-    if (!g_LampadaLigada)
-        glUniform4f(g_highlight_uniform, 0.25f, 0.22f, 0.18f, 0.7f);
-    Cena_DesenharObjeto("the_sphere", model, MAT_LAMPADA);
-    glUniform4f(g_highlight_uniform, 0.0f, 0.0f, 0.0f, 0.0f);
-}
-
-static void DesenharTelevisao(const glm::mat4& M)
-{
-    Caixa(M, MAT_MADEIRA, glm::vec3(-0.60f, 0.00f, -0.20f), glm::vec3(0.60f, 0.45f, 0.20f)); // rack
-    Caixa(M, MAT_METAL,   glm::vec3(-0.50f, 0.45f, -0.10f), glm::vec3(0.50f, 1.10f, 0.04f)); // aparelho
-    Caixa(M, MAT_TELA,    glm::vec3(-0.45f, 0.50f,  0.04f), glm::vec3(0.45f, 1.05f, 0.05f)); // tela
+    // Medidas usadas pela luz e pela ação de dormir
+    for (const ParteModelo& p : g_Modelos[LUMINARIA][0].partes)
+        if (p.material == MAT_LAMPADA)
+        {
+            glm::vec3 bmin, bmax;
+            GetVirtualObjectBBox(p.objeto.c_str(), bmin, bmax);
+            g_AlturaLampada = 0.5f * (bmin.y + bmax.y);
+        }
+    for (const ParteModelo& p : g_Modelos[CAMA][0].partes)
+        if (p.material == MAT_TECIDO)
+        {
+            glm::vec3 bmin, bmax;
+            GetVirtualObjectBBox(p.objeto.c_str(), bmin, bmax);
+            g_AlturaColchao = bmax.y;
+        }
 }
 
 static void DesenharEstatua(const glm::mat4& M)
@@ -399,23 +472,44 @@ static glm::mat4 MatrizDoMovel(const Movel& m)
     return Matrix_Translate(m.posicao.x, m.posicao.y, m.posicao.z) * Matrix_Rotate_Y(m.rotacao_y);
 }
 
-static void DesenharMovel(const Movel& m)
+static void DesenharMovel(const Movel& m, bool destacado)
 {
     glm::mat4 M = MatrizDoMovel(m);
-    switch (m.tipo)
+
+    if (m.tipo == ESTATUA)
     {
-        case MESA:           DesenharMesa(M);          break;
-        case CADEIRA:        DesenharCadeira(M);       break;
-        case SOFA:           DesenharSofa(M);          break;
-        case CAMA:           DesenharCama(M);          break;
-        case GELADEIRA:      DesenharGeladeira(M);     break;
-        case BALCAO:         DesenharBalcao(M);        break;
-        case VASO_SANITARIO: DesenharVasoSanitario(M); break;
-        case PIA:            DesenharPia(M);           break;
-        case LUMINARIA:      DesenharLuminaria(M);     break;
-        case ESTATUA:        DesenharEstatua(M);       break;
-        case TELEVISAO:      DesenharTelevisao(M);     break;
-        default: break;
+        DesenharEstatua(M);
+        return;
+    }
+    if (m.tipo == CARRO)
+    {
+        // Modelo hierárquico do carro (veja corrida.cpp)
+        Corrida_DesenharCarro(M, COR_CARRO_JOGADOR, 0.0f, 0.0f, false);
+        return;
+    }
+
+    // Se o móvel está destacado (modo decoração), o uniform "highlight" já
+    // tem o verde/vermelho; nesse caso a cúpula apagada não o sobrescreve.
+    for (const ModeloDoMovel& md : g_Modelos[m.tipo])
+        for (const ParteModelo& p : md.partes)
+        {
+            bool cupula_apagada = (p.material == MAT_LAMPADA && !g_LampadaLigada && !destacado);
+            if (cupula_apagada)
+                glUniform4f(g_highlight_uniform, 0.25f, 0.22f, 0.18f, 0.7f);
+            Cena_DesenharObjeto(p.objeto.c_str(), M * md.deslocamento, p.material);
+            if (cupula_apagada)
+                glUniform4f(g_highlight_uniform, 0.0f, 0.0f, 0.0f, 0.0f);
+        }
+
+    // Tela da TV: placa fina na frente do aparelho (Blinn-Phong; quando
+    // ligada mostra uma imagem animada, veja MAT_TELA no shader)
+    if (m.tipo == TELEVISAO)
+    {
+        // A tela do modelo fica 1 cm atrás da moldura: a placa vai da tela
+        // até um pouco à frente da moldura, cobrindo só a área da tela
+        const AABB& c = g_CaixaTela;
+        Caixa(M, MAT_TELA, glm::vec3(c.min.x, c.min.y, c.max.z),
+                           glm::vec3(c.max.x, c.max.y, c.max.z + 0.012f));
     }
 }
 
@@ -425,31 +519,50 @@ void Cena_Inicializar()
 {
     ConstruirCasa();
     ConstruirJardim();
+    PrepararModelos();
 
     g_Moveis.clear();
 
-    // Sala de jantar: mesa com três cadeiras (instâncias do mesmo móvel)
-    g_Moveis.push_back({MESA,    glm::vec3(-3.5f, 0.0f, 2.0f),  0.0f});
-    g_Moveis.push_back({CADEIRA, glm::vec3(-3.5f, 0.0f, 1.35f), 0.0f});
-    g_Moveis.push_back({CADEIRA, glm::vec3(-3.5f, 0.0f, 2.65f), PI});
-    g_Moveis.push_back({CADEIRA, glm::vec3(-4.45f, 0.0f, 2.0f), PI / 2.0f});
-    g_Moveis.push_back({ESTATUA, glm::vec3(-3.5f, 0.77f, 2.0f), 0.4f}); // em cima da mesa
+    // Sala de jantar: mesa com três cadeiras (instâncias do mesmo modelo)
+    g_Moveis.push_back({MESA,    glm::vec3(-3.5f,  0.0f, 2.0f),  0.0f});
+    g_Moveis.push_back({CADEIRA, glm::vec3(-3.5f,  0.0f, 1.3f),  0.0f});
+    g_Moveis.push_back({CADEIRA, glm::vec3(-3.5f,  0.0f, 2.7f),  PI});
+    g_Moveis.push_back({CADEIRA, glm::vec3(-4.6f,  0.0f, 2.0f),  PI / 2.0f});
+
+    // Em cima da mesa: estátua (coelho) e vaso de planta
+    float tampo = g_CaixaLocal[MESA].max.y;
+    g_Moveis.push_back({ESTATUA,     glm::vec3(-3.85f, tampo, 2.0f), 0.4f});
+    g_Moveis.push_back({VASO_PLANTA, glm::vec3(-3.10f, tampo, 2.0f), 0.0f});
 
     // Sala de estar: sofá de frente para a TV
-    g_Moveis.push_back({SOFA,      glm::vec3(-3.0f, 0.0f, -3.45f), 0.0f});
-    g_Moveis.push_back({TELEVISAO, glm::vec3(-3.0f, 0.0f, -1.3f),  PI});
-    g_Moveis.push_back({LUMINARIA, glm::vec3(-5.5f, 0.0f, -3.5f),  0.0f});
+    g_Moveis.push_back({SOFA,      glm::vec3(-3.0f, 0.0f, -3.5f), 0.0f});
+    g_Moveis.push_back({TELEVISAO, glm::vec3(-3.0f, 0.0f, -1.3f), PI});
+    g_Moveis.push_back({LUMINARIA, glm::vec3(-5.5f, 0.0f, -3.6f), 0.0f});
 
     // Cozinha
-    g_Moveis.push_back({BALCAO,    glm::vec3(-0.9f, 0.0f, -3.68f), 0.0f});
-    g_Moveis.push_back({GELADEIRA, glm::vec3( 0.4f, 0.0f, -3.55f), 0.0f});
+    g_Moveis.push_back({BALCAO,    glm::vec3(-0.95f, 0.0f, -3.5f),  0.0f});
+    g_Moveis.push_back({GELADEIRA, glm::vec3( 0.42f, 0.0f, -3.65f), 0.0f});
 
     // Quarto
-    g_Moveis.push_back({CAMA, glm::vec3(4.5f, 0.0f, -2.85f), 0.0f});
+    g_Moveis.push_back({CAMA, glm::vec3(4.5f, 0.0f, -2.82f), 0.0f});
 
     // Banheiro
     g_Moveis.push_back({VASO_SANITARIO, glm::vec3(5.45f, 0.0f, 3.0f),  -PI / 2.0f});
-    g_Moveis.push_back({PIA,            glm::vec3(3.0f,  0.0f, 3.85f), PI});
+    g_Moveis.push_back({PIA,            glm::vec3(3.0f,  0.0f, 3.65f), PI});
+
+    // Carro estacionado na rua, na faixa perto da calçada, de frente para +x.
+    // A porta do motorista (lado +x do modelo) fica virada para a casa.
+    g_Moveis.push_back({CARRO, glm::vec3(-6.5f, 0.0f, 13.1f), PI / 2.0f});
+
+    // Aviso (no terminal) se algum móvel começar em posição inválida (o
+    // carro fica fora da casa de propósito)
+    for (size_t i = 0; i < g_Moveis.size(); ++i)
+        if (g_Moveis[i].tipo != CARRO && !Cena_PosicaoValida((int)i))
+        {
+            AABB c = Cena_AABBDoMovel(g_Moveis[i]);
+            fprintf(stderr, "AVISO: movel %d (tipo %d) comeca em posicao invalida: x [%.2f, %.2f] y [%.2f, %.2f] z [%.2f, %.2f]\n",
+                    (int)i, (int)g_Moveis[i].tipo, c.min.x, c.max.x, c.min.y, c.max.y, c.min.z, c.max.z);
+        }
 }
 
 void Cena_Atualizar(float dt, glm::vec3 posicao_personagem)
@@ -475,7 +588,7 @@ glm::vec3 Cena_PosicaoLampada()
     for (const Movel& m : g_Moveis)
         if (m.tipo == LUMINARIA)
         {
-            glm::vec4 p = MatrizDoMovel(m) * glm::vec4(0.0f, ALTURA_LAMPADA, 0.0f, 1.0f);
+            glm::vec4 p = MatrizDoMovel(m) * glm::vec4(0.0f, g_AlturaLampada, 0.0f, 1.0f);
             return glm::vec3(p.x, p.y, p.z);
         }
     return glm::vec3(0.0f, -100.0f, 0.0f); // sem luminária: luz longe da casa
@@ -549,6 +662,8 @@ static void EnviarIluminacao()
     glUniform4f(g_lamp_position_uniform, pos_lampada.x, pos_lampada.y, pos_lampada.z, 1.0f);
     glUniform3f(g_lamp_color_uniform, lampada.x, lampada.y, lampada.z);
     glUniform1f(g_time_uniform, g_TempoCena);
+    glm::vec3 ceu = Cena_CorCeu();
+    glUniform3f(g_fog_color_uniform, ceu.r, ceu.g, ceu.b);
     glUniform1i(g_tv_on_uniform, g_TVLigada ? 1 : 0);
 }
 
@@ -560,6 +675,19 @@ void Cena_Desenhar()
     DesenharPortas();
     DesenharPlantas();
 
+    // Sombras de contato embaixo das plantas e dos móveis que ficam no chão
+    for (const Planta& p : g_Plantas)
+        Cena_DesenharSombra(p.posicao.x, p.posicao.z, 0.22f * p.altura, 0.22f * p.altura);
+    for (const Movel& m : g_Moveis)
+    {
+        if (m.posicao.y > 0.01f || Cena_EhEnfeite(m.tipo))
+            continue;
+        AABB c = Cena_AABBDoMovel(m);
+        glm::vec3 centro = (c.min + c.max) * 0.5f;
+        glm::vec3 tam    = c.max - c.min;
+        Cena_DesenharSombra(centro.x, centro.z, 0.62f * tam.x + 0.08f, 0.62f * tam.z + 0.08f);
+    }
+
     for (size_t i = 0; i < g_Moveis.size(); ++i)
     {
         // Destaque do móvel selecionado no modo decoração
@@ -568,7 +696,7 @@ void Cena_Desenhar()
             if (g_DestaqueValido) glUniform4f(g_highlight_uniform, 0.2f, 1.0f, 0.3f, 0.35f);
             else                  glUniform4f(g_highlight_uniform, 1.0f, 0.15f, 0.1f, 0.5f);
         }
-        DesenharMovel(g_Moveis[i]);
+        DesenharMovel(g_Moveis[i], (int)i == g_MovelDestacado);
         glUniform4f(g_highlight_uniform, 0.0f, 0.0f, 0.0f, 0.0f);
     }
 }
@@ -580,21 +708,36 @@ void Cena_Desenhar()
 
 InfoInteracao Cena_InfoInteracao(int indice)
 {
+    // Os pontos são calculados a partir da caixa do modelo 3D: o personagem
+    // para um pouco à frente do móvel; para sentar ou deitar, a pose fica
+    // sobre o assento ou o colchão.
     const Movel& m = g_Moveis[indice];
-    glm::vec3 aprox(0.0f, 0.0f, 0.8f), pose(0.0f, 0.0f, 0.8f);
-    float rot = PI;
+    const AABB&  c = g_CaixaLocal[m.tipo];
+    float frente = c.max.z;
+    float fundo  = c.min.z;
+
+    glm::vec3 aprox(0.0f, 0.0f, frente + 0.45f);
+    glm::vec3 pose = aprox;
+    float rot = PI; // olhando para o móvel
 
     switch (m.tipo)
     {
-        case GELADEIRA:      aprox = pose = glm::vec3(0.0f, 0.0f, 0.85f); rot = PI; break;
-        case PIA:            aprox = pose = glm::vec3(0.0f, 0.0f, 0.55f); rot = PI; break;
-        case TELEVISAO:      aprox = pose = glm::vec3(0.0f, 0.0f, 0.75f); rot = PI; break;
-        case LUMINARIA:      aprox = pose = glm::vec3(0.0f, 0.0f, 0.50f); rot = PI; break;
-        case BALCAO:         aprox = pose = glm::vec3(0.0f, 0.0f, 0.70f); rot = PI; break;
-        case CADEIRA:        aprox = glm::vec3(0.0f, 0.0f, 0.60f);  pose = glm::vec3(0.0f, 0.0f, -0.02f); rot = 0.0f; break;
-        case SOFA:           aprox = glm::vec3(0.0f, 0.0f, 0.85f);  pose = glm::vec3(0.0f, 0.0f,  0.02f); rot = 0.0f; break;
-        case VASO_SANITARIO: aprox = glm::vec3(0.0f, 0.0f, 0.65f);  pose = glm::vec3(0.0f, 0.0f,  0.02f); rot = 0.0f; break;
-        case CAMA:           aprox = glm::vec3(0.0f, 0.0f, 1.45f);  pose = glm::vec3(0.0f, 0.50f, 0.85f); rot = 0.0f; break;
+        // Sentar: pose.y é a altura do assento (medida nos modelos 3D); o
+        // personagem apoia o quadril sobre ela (veja Personagem_Desenhar)
+        case CADEIRA:
+            pose = glm::vec3(0.0f, 0.48f, fundo + 0.5f * (frente - fundo)); rot = 0.0f; break;
+        case SOFA:
+            // O assento do sofá é fundo (vai até a frente do modelo): se a
+            // bacia ficasse no meio dele, as canelas (que descem ~0.28 m à
+            // frente da bacia na animação) atravessariam o estofado. A bacia
+            // fica então a 0.25 m da borda da frente, com as pernas para fora.
+            pose = glm::vec3(0.0f, 0.46f, frente - 0.25f); rot = 0.0f; break;
+        case VASO_SANITARIO:
+            pose = glm::vec3(0.0f, 0.46f, fundo + 0.6f * (frente - fundo)); rot = 0.0f; break;
+        case CAMA: // deitado de costas, pés perto do pé da cama
+            pose = glm::vec3(0.0f, g_AlturaColchao, frente - 0.3f); rot = 0.0f; break;
+        case CARRO: // em pé, ao lado da porta do motorista
+            aprox = pose = glm::vec3(1.35f, 0.0f, 0.3f); rot = -PI / 2.0f; break;
         default: break;
     }
 
@@ -610,25 +753,11 @@ InfoInteracao Cena_InfoInteracao(int indice)
 // ---------------------------------------------------------------------------
 // Colisão
 
-// Caixa de cada tipo de móvel em coordenadas locais (mesmas medidas usadas
-// nas funções Desenhar*() acima).
+// Caixa de cada tipo de móvel em coordenadas locais (calculada a partir dos
+// modelos 3D em PrepararModelos()).
 static AABB AABBLocal(TipoMovel tipo)
 {
-    switch (tipo)
-    {
-        case MESA:           return { glm::vec3(-0.70f, 0.0f, -0.45f), glm::vec3(0.70f, 0.77f, 0.45f) };
-        case CADEIRA:        return { glm::vec3(-0.22f, 0.0f, -0.22f), glm::vec3(0.22f, 0.95f, 0.22f) };
-        case SOFA:           return { glm::vec3(-1.00f, 0.0f, -0.42f), glm::vec3(1.00f, 0.85f, 0.42f) };
-        case CAMA:           return { glm::vec3(-0.80f, 0.0f, -1.12f), glm::vec3(0.80f, 1.00f, 1.05f) };
-        case GELADEIRA:      return { glm::vec3(-0.35f, 0.0f, -0.35f), glm::vec3(0.35f, 1.80f, 0.39f) };
-        case BALCAO:         return { glm::vec3(-0.92f, 0.0f, -0.32f), glm::vec3(0.92f, 0.90f, 0.32f) };
-        case VASO_SANITARIO: return { glm::vec3(-0.20f, 0.0f, -0.30f), glm::vec3(0.20f, 0.75f, 0.27f) };
-        case PIA:            return { glm::vec3(-0.30f, 0.0f, -0.25f), glm::vec3(0.30f, 1.02f, 0.15f) };
-        case LUMINARIA:      return { glm::vec3(-0.15f, 0.0f, -0.15f), glm::vec3(0.15f, 1.80f, 0.15f) };
-        case ESTATUA:        return { glm::vec3(-0.12f, 0.0f, -0.12f), glm::vec3(0.12f, 0.30f, 0.12f) };
-        case TELEVISAO:      return { glm::vec3(-0.60f, 0.0f, -0.20f), glm::vec3(0.60f, 1.10f, 0.20f) };
-        default:             return { glm::vec3(-0.25f, 0.0f, -0.25f), glm::vec3(0.25f, 0.50f, 0.25f) };
-    }
+    return g_CaixaLocal[tipo];
 }
 
 AABB Cena_AABBDoMovel(const Movel& m)
@@ -666,7 +795,7 @@ bool Cena_EsferaColide(glm::vec3 centro, float raio, int ignorar)
 
     for (size_t i = 0; i < g_Moveis.size(); ++i)
     {
-        if ((int)i == ignorar || g_Moveis[i].tipo == ESTATUA)
+        if ((int)i == ignorar || Cena_EhEnfeite(g_Moveis[i].tipo))
             continue;
         if (Intersecao_Esfera_AABB(centro, raio, Cena_AABBDoMovel(g_Moveis[i])))
             return true;
@@ -677,8 +806,8 @@ bool Cena_EsferaColide(glm::vec3 centro, float raio, int ignorar)
 bool Cena_PosicaoValida(int indice)
 {
     const Movel& m = g_Moveis[indice];
-    if (m.tipo == ESTATUA)
-        return true; // a estátua é apoiada em cima de outros móveis
+    if (Cena_EhEnfeite(m.tipo))
+        return true; // enfeites ficam apoiados em cima de outros móveis
 
     // Encolhemos um pouco a caixa, para que encostar em algo seja permitido.
     AABB a = Cena_AABBDoMovel(m);
@@ -696,7 +825,7 @@ bool Cena_PosicaoValida(int indice)
 
     for (size_t i = 0; i < g_Moveis.size(); ++i)
     {
-        if ((int)i == indice || g_Moveis[i].tipo == ESTATUA)
+        if ((int)i == indice || Cena_EhEnfeite(g_Moveis[i].tipo))
             continue;
         if (Intersecao_AABB_AABB(a, Cena_AABBDoMovel(g_Moveis[i])))
             return false;
@@ -709,7 +838,7 @@ float Cena_AlturaApoio(float x, float z, int ignorar)
     float altura = 0.0f;
     for (size_t i = 0; i < g_Moveis.size(); ++i)
     {
-        if ((int)i == ignorar || g_Moveis[i].tipo == ESTATUA || g_Moveis[i].tipo == LUMINARIA)
+        if ((int)i == ignorar || Cena_EhEnfeite(g_Moveis[i].tipo) || g_Moveis[i].tipo == LUMINARIA)
             continue;
         AABB c = Cena_AABBDoMovel(g_Moveis[i]);
         if (Intersecao_PontoXZ_AABB(x, z, c))

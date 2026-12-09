@@ -52,11 +52,15 @@
 #include "cena.h"
 #include "camera.h"
 #include "personagem.h"
+#include "esqueleto.h"
 #include "decoracao.h"
 #include "collisions.h"
 #include "menu.h"
 #include "necessidades.h"
 #include "ui.h"
+#include "corrida.h"
+#include "loja.h"
+#include "missoes.h"
 
 // Estrutura que representa um modelo geométrico carregado a partir de um
 // arquivo ".obj". Veja https://en.wikipedia.org/wiki/Wavefront_.obj_file .
@@ -225,6 +229,9 @@ GLint g_ambient_color_uniform;
 GLint g_lamp_color_uniform;
 GLint g_time_uniform;
 GLint g_tv_on_uniform;
+GLint g_fog_color_uniform;
+GLint g_base_color_uniform;
+GLint g_fog_uniform;
 
 // Número de texturas carregadas pela função LoadTextureImage()
 GLuint g_NumLoadedTextures = 0;
@@ -255,10 +262,13 @@ int main(int argc, char* argv[])
     // funções modernas de OpenGL.
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
+    // Antisserrilhado (MSAA): 4 amostras por pixel suavizam as bordas
+    glfwWindowHint(GLFW_SAMPLES, 4);
+
     // Criamos uma janela do sistema operacional, com 800 colunas e 600 linhas
     // de pixels, e com título "INF01047 ...".
     GLFWwindow* window;
-    window = glfwCreateWindow(800, 600, "The Simsmulator - INF01047 - 00590451 Karina Ribeiro Martins / 00595092 Antonio Augusto Specht", NULL, NULL);
+    window = glfwCreateWindow(1280, 720, "The Simsmulator - INF01047 - 00590451 Karina Ribeiro Martins / 00595092 Antonio Augusto Specht", NULL, NULL);
     if (!window)
     {
         glfwTerminate();
@@ -287,7 +297,7 @@ int main(int argc, char* argv[])
     // redimensionada, por consequência alterando o tamanho do "framebuffer"
     // (região de memória onde são armazenados os pixels da imagem).
     glfwSetFramebufferSizeCallback(window, FramebufferSizeCallback);
-    FramebufferSizeCallback(window, 800, 600); // Forçamos a chamada do callback acima, para definir g_ScreenRatio.
+    FramebufferSizeCallback(window, 1280, 720); // Forçamos a chamada do callback acima, para definir g_ScreenRatio.
 
     // Imprimimos no terminal informações sobre a GPU do sistema
     const GLubyte *vendor      = glGetString(GL_VENDOR);
@@ -304,15 +314,21 @@ int main(int argc, char* argv[])
 
     // Carregamos as imagens de textura. A ORDEM importa: a i-ésima imagem vira
     // "TextureImage<i>" em shader_fragment.glsl.
-    LoadTextureImage("../../data/textures/laminate_floor_02_diff_1k.jpg");    // TextureImage0
-    LoadTextureImage("../../data/textures/floor_tiles_06_diff_1k.jpg");       // TextureImage1
-    LoadTextureImage("../../data/textures/painted_plaster_wall_diff_1k.jpg"); // TextureImage2
-    LoadTextureImage("../../data/textures/red_brick_diff_1k.jpg");            // TextureImage3
-    LoadTextureImage("../../data/textures/wood_table_001_diff_1k.jpg");       // TextureImage4
-    LoadTextureImage("../../data/textures/fabric_pattern_07_col_1_1k.jpg");   // TextureImage5
-    LoadTextureImage("../../data/textures/textura_gramada.png");              // TextureImage6
-    LoadTextureImage("../../data/textures/textura_chao.png");                 // TextureImage7
-    LoadTextureImage("../../data/textures/textura_arvore.png");               // TextureImage8
+    LoadTextureImage("../../data/textures/default_wood.png");             // TextureImage0: piso de madeira
+    LoadTextureImage("../../data/textures/default_stone_block.png");      // TextureImage1: piso do banheiro
+    LoadTextureImage("../../data/textures/default_silver_sandstone.png"); // TextureImage2: parede interna
+    LoadTextureImage("../../data/textures/default_brick.png");            // TextureImage3: tijolo
+    LoadTextureImage("../../data/textures/default_junglewood.png");       // TextureImage4: madeira dos móveis
+    LoadTextureImage("../../data/textures/wool_red.png");                 // TextureImage5: tecido vermelho
+    LoadTextureImage("../../data/textures/textura_gramada.png");          // TextureImage6: grama
+    LoadTextureImage("../../data/textures/textura_chao.png");             // TextureImage7: pedra
+    LoadTextureImage("../../data/textures/textura_arvore.png");           // TextureImage8: árvore
+    LoadTextureImage("../../data/textures/wool_white.png");               // TextureImage9: tecido branco
+    LoadTextureImage("../../data/textures/personagem_pele.jpg");          // TextureImage10: pele da personagem
+    LoadTextureImage("../../data/textures/personagem_cabelo.jpg");        // TextureImage11: cabelo da personagem
+    LoadTextureImage("../../data/textures/personagem_olho.png");          // TextureImage12: olhos da personagem
+    LoadTextureImage("../../data/textures/vestido.jpg");                  // TextureImage13: vestido da personagem
+    LoadTextureImage("../../data/textures/sapatos.jpg");                  // TextureImage14: sandálias da personagem
 
     // Construímos a representação de objetos geométricos através de malhas de triângulos
     ObjModel spheremodel("../../data/sphere.obj");
@@ -327,10 +343,31 @@ int main(int argc, char* argv[])
     ComputeNormals(&cubemodel);
     BuildTrianglesAndAddToVirtualScene(&cubemodel);
 
+    // Móveis: modelos 3D do Furniture Kit da Kenney (CC0), convertidos por
+    // tools/converter_modelos.py. Cada material do modelo é um objeto
+    // separado ("sofa_carpet", "sofa_wood"...).
+    const char* modelos_moveis[] = {
+        "mesa", "cadeira", "sofa", "cama", "geladeira", "armario", "cozinha_pia",
+        "vaso", "pia", "luminaria", "rack_tv", "televisao", "planta"
+    };
+    for (const char* nome : modelos_moveis)
+    {
+        std::string arquivo = std::string("../../data/models/") + nome + ".obj";
+        ObjModel modelo(arquivo.c_str());
+        ComputeNormals(&modelo);
+        BuildTrianglesAndAddToVirtualScene(&modelo);
+    }
+
     // Disposição inicial dos móveis da casa (veja cena.cpp)
     Cena_Inicializar();
+    // Personagem com esqueleto, roupa e animações (animação esquelética),
+    // gerada por tools/converter_personagem_quaternius.py
+    if (!Esqueleto_Carregar("../../data/models/personagem.skin"))
+        std::exit(EXIT_FAILURE);
     Personagem_Inicializar();
     Necessidades_Inicializar();
+    Loja_Inicializar();
+    Missoes_Inicializar();
     Camera_Inicializar();
 
     if ( argc > 1 )
@@ -344,6 +381,7 @@ int main(int argc, char* argv[])
 
     // Habilitamos o Z-buffer. Veja slides 104-116 do documento Aula_09_Projecoes.pdf.
     glEnable(GL_DEPTH_TEST);
+    glEnable(GL_MULTISAMPLE);
 
     // Habilitamos o Backface Culling. Veja slides 8-13 do documento Aula_02_Fundamentos_Matematicos.pdf, slides 23-34 do documento Aula_13_Clipping_and_Culling.pdf e slides 112-123 do documento Aula_14_Laboratorio_3_Revisao.pdf.
     glEnable(GL_CULL_FACE);
@@ -364,25 +402,29 @@ int main(int argc, char* argv[])
         tempo_anterior = tempo_atual;
         if (dt > 0.1f) dt = 0.1f; // evita "saltos" se a janela travar
 
-        // Teclado -> direção de caminhada do personagem, relativa à câmera
-        glm::vec2 entrada(0.0f);
-        if (!g_ModoDecoracao)
+        // Evento bônus (corrida): enquanto ele acontece, a casa fica "pausada"
+        // (só o relógio do jogo continua andando)
+        bool corrida = Corrida_Ativa();
+        if (corrida)
         {
-            glm::vec3 frente  = Camera_FrenteHorizontal();
-            glm::vec3 direita = glm::vec3(-frente.z, 0.0f, frente.x);
-            bool wasd = (g_TipoCamera == CAMERA_PERSONAGEM); // na câmera livre, WASD move a câmera
-            auto tecla = [&](int k) { return glfwGetKey(window, k) == GLFW_PRESS; };
-            if (tecla(GLFW_KEY_UP)    || (wasd && tecla(GLFW_KEY_W))) entrada += glm::vec2(frente.x, frente.z);
-            if (tecla(GLFW_KEY_DOWN)  || (wasd && tecla(GLFW_KEY_S))) entrada -= glm::vec2(frente.x, frente.z);
-            if (tecla(GLFW_KEY_RIGHT) || (wasd && tecla(GLFW_KEY_D))) entrada += glm::vec2(direita.x, direita.z);
-            if (tecla(GLFW_KEY_LEFT)  || (wasd && tecla(GLFW_KEY_A))) entrada -= glm::vec2(direita.x, direita.z);
+            Corrida_Atualizar(window, dt);
+            Necessidades_Atualizar(dt, false);
         }
+        else
+        {
+            // O personagem só é controlado pelo mouse (menus de ação)
+            if (Necessidades_Morto())
+                Menu_Fechar();
+            Personagem_Atualizar(dt);
+            Menu_Atualizar(dt);
+            Necessidades_Atualizar(dt, g_Personagem.balanco > 0.5f);
+            Camera_Atualizar(window, dt, g_Personagem.posicao);
+            Cena_Atualizar(dt, g_Personagem.posicao); // portas e TV
+        }
+        Missoes_Atualizar(dt);
 
-        Personagem_Atualizar(dt, entrada);
-        Menu_Atualizar(dt);
-        Necessidades_Atualizar(dt, g_Personagem.balanco > 0.5f);
-        Camera_Atualizar(window, dt, g_Personagem.posicao);
-        Cena_Atualizar(dt, g_Personagem.posicao); // portas e TV
+        // O personagem pode ter entrado no carro neste quadro
+        corrida = Corrida_Ativa();
 
         // Aqui executamos as operações de renderização
 
@@ -392,7 +434,7 @@ int main(int argc, char* argv[])
         // Conversaremos sobre sistemas de cores nas aulas de Modelos de Iluminação.
         //
         //           R     G     B     A
-        glm::vec3 ceu = Cena_CorCeu(); // muda com a hora do dia
+        glm::vec3 ceu = corrida ? Corrida_CorCeu() : Cena_CorCeu(); // muda com a hora do dia
         glClearColor(ceu.r, ceu.g, ceu.b, 1.0f);
 
         // "Pintamos" todos os pixels do framebuffer com a cor definida acima,
@@ -404,7 +446,8 @@ int main(int argc, char* argv[])
         glUseProgram(g_GpuProgramID);
 
         // Matriz da câmera atual (livre ou do personagem). Veja camera.cpp.
-        glm::mat4 view = Camera_MatrizView();
+        // Na corrida, câmera de perseguição atrás do carro (veja corrida.cpp).
+        glm::mat4 view = corrida ? Corrida_MatrizView() : Camera_MatrizView();
 
         // Agora computamos a matriz de Projeção.
         glm::mat4 projection;
@@ -412,7 +455,7 @@ int main(int argc, char* argv[])
         // Note que, no sistema de coordenadas da câmera, os planos near e far
         // estão no sentido negativo! Veja slides 176-204 do documento Aula_09_Projecoes.pdf.
         float nearplane = -0.1f;  // Posição do "near plane"
-        float farplane  = -100.0f; // Posição do "far plane"
+        float farplane  = corrida ? -260.0f : -100.0f; // Posição do "far plane" (a estrada vai longe)
 
         if (g_UsePerspectiveProjection)
         {
@@ -443,35 +486,55 @@ int main(int argc, char* argv[])
         // que está "na mão" no modo decoração.
         g_MatrizView = view;
         g_MatrizProjection = projection;
-        Cena_DefinirPosicaoCamera(glm::vec3(Camera_Posicao()));
-        Decoracao_Atualizar(RaioDoCursor(window));
 
-        // Desenhamos a casa, os móveis e o personagem
-        Cena_Desenhar();
-        Personagem_Desenhar();
-
-        // Marcador no chão: onde o jogador clicou (menu aberto) ou para onde
-        // o personagem está indo
-        if (Menu_Aberto() || g_Personagem.tem_destino)
+        if (corrida)
         {
-            glm::vec3 p = Menu_Aberto() ? Menu_Destino() : g_Personagem.destino;
-            glm::mat4 marcador = Matrix_Translate(p.x, 0.01f, p.z) * Matrix_Scale(0.18f, 0.01f, 0.18f);
-            glUniform4f(g_highlight_uniform, 0.10f, 0.75f, 0.20f, 1.0f);
-            Cena_DesenharObjeto("the_sphere", marcador, MAT_UI);
-            glUniform4f(g_highlight_uniform, 0.0f, 0.0f, 0.0f, 0.0f);
+            // Evento bônus: estrada, obstáculos, moedas, carro e placar
+            Corrida_Desenhar();
+            Corrida_DesenharHUD(window);
         }
+        else
+        {
+            Cena_DefinirPosicaoCamera(glm::vec3(Camera_Posicao()));
+            Decoracao_Atualizar(RaioDoCursor(window));
 
-        // Painel de estado (relógio, humor e necessidades) na parte de baixo
-        Necessidades_Desenhar(window);
+            // Desenhamos a casa, os móveis e o personagem
+            Cena_Desenhar();
+            Personagem_Desenhar();
 
-        // Menu "Vir aqui" (2D, por cima da cena)
-        float cursor_x, cursor_y;
-        CursorNDC(window, cursor_x, cursor_y);
-        Menu_Desenhar(window, cursor_x, cursor_y);
+            // Marcador no chão: onde o jogador clicou (menu aberto) ou para onde
+            // o personagem está indo
+            if (Menu_Aberto() || g_Personagem.tem_destino)
+            {
+                glm::vec3 p = Menu_Aberto() ? Menu_Destino() : g_Personagem.destino;
+                glm::mat4 marcador = Matrix_Translate(p.x, 0.01f, p.z) * Matrix_Scale(0.18f, 0.01f, 0.18f);
+                glUniform4f(g_highlight_uniform, 0.10f, 0.75f, 0.20f, 1.0f);
+                Cena_DesenharObjeto("the_sphere", marcador, MAT_UI);
+                glUniform4f(g_highlight_uniform, 0.0f, 0.0f, 0.0f, 0.0f);
+            }
 
-        // Modo atual e controles
-        TextRendering_ShowHUD(window);
+            // Painel de estado (relógio, humor e necessidades) na parte de baixo
+            Necessidades_Desenhar(window);
 
+            float cursor_x, cursor_y;
+            CursorNDC(window, cursor_x, cursor_y);
+
+            // Missões e moedas (canto superior direito, abaixo do FPS); no
+            // modo decoração, o catálogo da loja fica embaixo delas
+            float base_missoes = Missoes_DesenharPainel(window, 1.0f - 1.45f * TextRendering_LineHeight(window));
+            if (g_ModoDecoracao)
+                Loja_DesenharCatalogo(window, base_missoes - 0.02f, cursor_x, cursor_y);
+
+            // Menu "Vir aqui" (2D, por cima da cena)
+            Menu_Desenhar(window, cursor_x, cursor_y);
+
+            // Modo atual e controles
+            TextRendering_ShowHUD(window);
+
+            // Avisos ("+50 moedas"...) e tela de vitória, por cima de tudo
+            UI_DesenharAvisos(window, dt);
+            Missoes_DesenharVitoria(window);
+        }
 
         // Imprimimos na tela informação sobre o número de quadros renderizados
         // por segundo (frames per second).
@@ -586,6 +649,16 @@ void DrawVirtualObject(const char* object_name)
     glBindVertexArray(0);
 }
 
+// Nomes dos objetos de g_VirtualScene que começam com "prefixo".
+std::vector<std::string> ObjetosComPrefixo(const std::string& prefixo)
+{
+    std::vector<std::string> nomes;
+    for (const auto& item : g_VirtualScene)
+        if (item.first.compare(0, prefixo.size(), prefixo) == 0)
+            nomes.push_back(item.first);
+    return nomes;
+}
+
 // Retorna a bounding box (em coordenadas do modelo) de um objeto da cena.
 void GetVirtualObjectBBox(const char* object_name, glm::vec3& bbox_min, glm::vec3& bbox_max)
 {
@@ -644,10 +717,13 @@ void LoadShadersFromFiles()
     g_lamp_color_uniform     = glGetUniformLocation(g_GpuProgramID, "lamp_color");
     g_time_uniform           = glGetUniformLocation(g_GpuProgramID, "time");
     g_tv_on_uniform          = glGetUniformLocation(g_GpuProgramID, "tv_on");
+    g_fog_color_uniform      = glGetUniformLocation(g_GpuProgramID, "fog_color");
+    g_base_color_uniform     = glGetUniformLocation(g_GpuProgramID, "base_color");
+    g_fog_uniform            = glGetUniformLocation(g_GpuProgramID, "fog");
 
     // Variáveis em "shader_fragment.glsl" para acesso das imagens de textura
     glUseProgram(g_GpuProgramID);
-    for (int i = 0; i < 9; ++i)
+    for (int i = 0; i < 15; ++i)
     {
         char nome[32];
         snprintf(nome, sizeof(nome), "TextureImage%d", i);
@@ -1167,6 +1243,13 @@ void CursorNDC(GLFWwindow* window, float& x, float& y)
 // Função callback chamada sempre que o usuário aperta algum dos botões do mouse
 void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
 {
+    // Na corrida o mouse não é usado; na tela de vitória, só o teclado
+    if (Corrida_Ativa() || Missoes_TelaVitoria())
+    {
+        g_RightMouseButtonPressed = false;
+        return;
+    }
+
     if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
     {
         // Cliques no painel de baixo não atingem a cena
@@ -1176,6 +1259,15 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
             return;
 
         Raio raio = RaioDoCursor(window);
+
+        // Catálogo da loja (modo decoração): compra o item clicado
+        if (g_ModoDecoracao && Loja_CursorNoCatalogo(px, py))
+        {
+            int item = Loja_ItemNoCursor(px, py);
+            if (item >= 0)
+                Decoracao_Comprar(item, raio);
+            return;
+        }
 
         if (g_ModoDecoracao)
         {
@@ -1192,6 +1284,8 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
             float x, y;
             CursorNDC(window, x, y);
             float t;
+            if (Necessidades_Morto())
+                return; // morto: nada a fazer até recomeçar (tecla N)
             if (Menu_Aberto())
                 Menu_Clique(window, x, y);
             else if (Intersecao_Raio_AABB(raio, Personagem_AABB(), t))
@@ -1244,6 +1338,8 @@ void CursorPosCallback(GLFWwindow* window, double xpos, double ypos)
 // Função callback chamada sempre que o usuário movimenta a "rodinha" do mouse.
 void ScrollCallback(GLFWwindow* window, double xoffset, double yoffset)
 {
+    if (Corrida_Ativa())
+        return;
     Camera_Rodinha((float)yoffset);
 }
 
@@ -1261,6 +1357,23 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mod)
 
     if (action != GLFW_PRESS)
         return;
+
+    // Evento bônus: só as teclas da corrida (Esc encerra, Enter volta para
+    // casa), além de recarregar os shaders
+    if (Corrida_Ativa())
+    {
+        if (key == GLFW_KEY_R)
+            LoadShadersFromFiles();
+        Corrida_Tecla(key);
+        return;
+    }
+
+    // Tela de vitória: Enter fecha (as outras teclas ficam bloqueadas)
+    if (Missoes_TelaVitoria())
+    {
+        Missoes_Tecla(key);
+        return;
+    }
 
     // ESC: cancela o móvel na mão (modo decoração) ou fecha o jogo.
     if (key == GLFW_KEY_ESCAPE)
@@ -1288,6 +1401,14 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mod)
         Menu_Fechar();
         Decoracao_AlternarModo();
         Camera_VistaDeCima(g_ModoDecoracao);
+    }
+
+    // N: recomeça depois que o personagem morreu
+    if (key == GLFW_KEY_N && Necessidades_Morto())
+    {
+        Menu_Fechar();
+        Necessidades_Inicializar();
+        Personagem_Inicializar();
     }
 
     // T: velocidade do relógio do jogo (1x, 10x, 60x)
@@ -1341,13 +1462,14 @@ void TextRendering_ShowHUD(GLFWwindow* window)
     if (g_ModoDecoracao)
     {
         escreve("MODO DECORACAO [Tab sai]");
-        escreve("Clique: pegar/soltar movel   Q/E: girar   Del: remover   Esc: cancelar");
-        escreve("1 mesa 2 cadeira 3 sofa 4 cama 5 geladeira 6 balcao 7 vaso 8 pia 9 luz 0 TV");
+        escreve("Clique: pegar/soltar movel   Q/E: girar   Del: vender   Esc: cancelar");
+        escreve("Loja: clique em um item do catalogo (a direita) ou teclas 0-9");
     }
     else
     {
         escreve("MODO JOGO [Tab decoracao]");
         escreve("Clique em movel: acoes   no chao: 'Vir aqui'   no personagem: seguir");
+        escreve("Moedas: clique no carro vermelho na rua e escolha 'Dirigir'");
         std::string atividade = Personagem_Atividade();
         if (!atividade.empty())
             escreve("> " + atividade);

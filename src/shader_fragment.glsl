@@ -34,7 +34,26 @@ uniform mat4 projection;
 #define MAT_PEDRA          16
 #define MAT_FOLHAGEM       17
 #define MAT_TELA           18
+#define MAT_SOMBRA         19
+#define MAT_PLANTA         20
+#define MAT_CABELO         21
+#define MAT_OLHO           22
+#define MAT_SAPATO         23
+#define MAT_VESTIDO        24
+#define MAT_ASFALTO        25
+#define MAT_FAIXA          26
+#define MAT_LATARIA        27
+#define MAT_MOEDA          28
+#define MAT_PINTURA        29
 uniform int object_id;
+
+// Cor base de MAT_LATARIA e MAT_PINTURA (carros, cones, placas...), em
+// espaço linear
+uniform vec3 base_color;
+
+// Neblina da corrida (evento bônus): rgb = cor (espaço linear), a =
+// densidade. a = 0 = cena da casa, que usa a névoa de "fog_color".
+uniform vec4 fog;
 
 // Tamanho real (em metros) da peça sendo desenhada. Usado para repetir a
 // textura conforme o tamanho, em vez de esticar a imagem.
@@ -54,20 +73,30 @@ uniform vec3 ambient_color;
 uniform vec4 lamp_position; // posição da lâmpada (luz pontual)
 uniform vec3 lamp_color;    // preto = lâmpada apagada
 
+// Névoa: objetos distantes se misturam com a cor do céu
+uniform vec3 fog_color;
+
 // Televisão
 uniform float time;
 uniform int   tv_on;
 
-// Imagens de textura (ordem de carregamento em main.cpp)
-uniform sampler2D TextureImage0; // piso de madeira
-uniform sampler2D TextureImage1; // azulejo
-uniform sampler2D TextureImage2; // reboco pintado
+// Imagens de textura (ordem de carregamento em main.cpp). Todas são da
+// coleção hand-painted do OpenGameArt.org (veja data/FONTES.txt).
+uniform sampler2D TextureImage0; // piso de madeira (tábuas)
+uniform sampler2D TextureImage1; // piso do banheiro (pedra)
+uniform sampler2D TextureImage2; // parede interna
 uniform sampler2D TextureImage3; // tijolo
-uniform sampler2D TextureImage4; // madeira dos móveis
-uniform sampler2D TextureImage5; // tecido
+uniform sampler2D TextureImage4; // madeira escura dos móveis
+uniform sampler2D TextureImage5; // tecido vermelho (sofá, cama)
 uniform sampler2D TextureImage6; // grama
 uniform sampler2D TextureImage7; // pedra (calçada)
 uniform sampler2D TextureImage8; // árvore (folhagem, fundo azul)
+uniform sampler2D TextureImage9; // tecido branco (travesseiros, roupa, cúpula)
+uniform sampler2D TextureImage10; // pele da personagem (rosto pintado, batom)
+uniform sampler2D TextureImage11; // cabelo da personagem (tons de cinza)
+uniform sampler2D TextureImage12; // olhos da personagem
+uniform sampler2D TextureImage13; // vestido da personagem
+uniform sampler2D TextureImage14; // sandálias da personagem
 
 out vec4 color;
 
@@ -113,37 +142,37 @@ void main()
 
     if (object_id == MAT_PISO_MADEIRA)
     {
-        Kd = texture(TextureImage0, ProjecaoPlanar(1.5)).rgb;
+        Kd = texture(TextureImage0, ProjecaoPlanar(1.2)).rgb;
         modelo = 0;
     }
     else if (object_id == MAT_PISO_AZULEJO)
     {
-        Kd = texture(TextureImage1, ProjecaoPlanar(1.0)).rgb;
+        Kd = texture(TextureImage1, ProjecaoPlanar(0.8)).rgb;
         modelo = 0;
     }
     else if (object_id == MAT_PAREDE_INTERNA)
     {
-        Kd = texture(TextureImage2, ProjecaoPlanar(2.0)).rgb * vec3(1.0, 0.95, 0.85);
+        Kd = texture(TextureImage2, ProjecaoPlanar(1.5)).rgb * vec3(1.30, 1.20, 1.00); // tom creme
         modelo = 0;
     }
     else if (object_id == MAT_PAREDE_TIJOLO)
     {
-        Kd = texture(TextureImage3, ProjecaoPlanar(1.5)).rgb;
+        Kd = texture(TextureImage3, ProjecaoPlanar(1.2)).rgb;
         modelo = 0;
     }
     else if (object_id == MAT_MADEIRA)
     {
-        Kd = texture(TextureImage4, ProjecaoPlanar(1.0)).rgb;
+        Kd = texture(TextureImage4, ProjecaoPlanar(0.8)).rgb;
         Ks = vec3(0.25); q = 25.0; modelo = 1;
     }
     else if (object_id == MAT_TECIDO)
     {
-        Kd = texture(TextureImage5, ProjecaoPlanar(0.5)).rgb;
+        Kd = texture(TextureImage5, ProjecaoPlanar(0.4)).rgb;
         modelo = 0;
     }
     else if (object_id == MAT_TECIDO_CLARO)
     {
-        Kd = mix(texture(TextureImage5, ProjecaoPlanar(0.5)).rgb, vec3(0.9), 0.75);
+        Kd = texture(TextureImage9, ProjecaoPlanar(0.4)).rgb * 0.95;
         modelo = 0;
     }
     else if (object_id == MAT_CERAMICA)
@@ -213,26 +242,110 @@ void main()
         vec4 d = position_model - c;
         float U = (atan(d.x, d.z) + M_PI) / (2.0 * M_PI);
         float V = (asin(d.y / length(d)) + M_PI_2) / M_PI;
-        Kd = mix(texture(TextureImage5, vec2(U, V)).rgb, vec3(1.0, 0.85, 0.6), 0.6);
+        Kd = texture(TextureImage9, vec2(U, V) * 2.0).rgb * vec3(1.0, 0.85, 0.6);
         modelo = 3;
     }
     else if (object_id == MAT_PELE)
     {
-        // Textura procedural: tom de pele com leve variação
-        vec3 cel = floor(position_model.xyz * 40.0);
-        Kd = vec3(0.80, 0.58, 0.45) * (0.95 + 0.05 * Hash(cel));
-        Ks = vec3(0.1); q = 15.0; modelo = 1;
+        // Pele da personagem: textura do modelo (rosto, mãos), mapeada pelas
+        // coordenadas UV do próprio modelo
+        Kd = texture(TextureImage10, texcoords).rgb;
+        Ks = vec3(0.12); q = 20.0; modelo = 1;
     }
     else if (object_id == MAT_CAMISA)
     {
         // Tecido tingido de azul
-        Kd = texture(TextureImage5, ProjecaoPlanar(0.3)).rgb * vec3(0.35, 0.55, 1.1);
+        Kd = texture(TextureImage9, ProjecaoPlanar(0.25)).rgb * vec3(0.20, 0.62, 0.55); // camiseta verde-água
         modelo = 0;
     }
     else if (object_id == MAT_CALCA)
     {
-        // Tecido escuro (calça, sapatos, cabelo)
-        Kd = texture(TextureImage5, ProjecaoPlanar(0.3)).rgb * vec3(0.25, 0.22, 0.2);
+        // Calça jeans: tecido tingido de azul escuro
+        Kd = texture(TextureImage9, ProjecaoPlanar(0.25)).rgb * vec3(0.16, 0.22, 0.42);
+        modelo = 0;
+    }
+    else if (object_id == MAT_PLANTA)
+    {
+        // Folhas do vaso de planta: textura de grama em escala pequena
+        Kd = texture(TextureImage6, ProjecaoPlanar(0.25)).rgb * vec3(0.8, 1.1, 0.7);
+        modelo = 0;
+        dupla_face = true;
+    }
+    else if (object_id == MAT_CABELO)
+    {
+        // Cabelo (e sobrancelhas): a textura do modelo vem em tons de cinza
+        // (as mechas); tingimos de castanho escuro
+        Kd = texture(TextureImage11, texcoords).rgb * vec3(0.55, 0.30, 0.16);
+        Ks = vec3(0.25); q = 35.0; modelo = 1;
+    }
+    else if (object_id == MAT_OLHO)
+    {
+        // Olhos: textura da íris, com brilho especular forte (olho "molhado")
+        Kd = texture(TextureImage12, texcoords).rgb;
+        Ks = vec3(0.6); q = 90.0; modelo = 1;
+    }
+    else if (object_id == MAT_SAPATO)
+    {
+        // Sandálias de verniz vermelho: a textura do modelo vem em tons de
+        // cinza (detalhes do couro); tingimos de vermelho, com brilho forte
+        Kd = texture(TextureImage14, texcoords).rgb * vec3(0.85, 0.06, 0.07);
+        Ks = vec3(0.5); q = 60.0; modelo = 1;
+    }
+    else if (object_id == MAT_VESTIDO)
+    {
+        // Vestido: textura do próprio modelo (UV). O tecido é uma superfície
+        // só, desenhada sem back-face culling: do lado de dentro, invertemos
+        // a normal para a iluminação ficar correta.
+        Kd = texture(TextureImage13, texcoords).rgb;
+        Ks = vec3(0.05); q = 10.0; modelo = 1;
+        if (dot(n, v) < 0.0)
+            n = -n;
+    }
+    else if (object_id == MAT_SOMBRA)
+    {
+        // Sombra de contato: disco escuro e semitransparente embaixo dos
+        // objetos (esfera achatada). Mais escura no centro, some na borda.
+        float r = length(position_model.xz);
+        color = vec4(0.0, 0.0, 0.0, 0.45 * (1.0 - smoothstep(0.35, 1.0, r)));
+        return;
+    }
+    else if (object_id == MAT_ASFALTO)
+    {
+        // Textura procedural: asfalto com grãos finos e manchas maiores.
+        // Usa as coordenadas do MUNDO, então blocos vizinhos da estrada
+        // "emendam" sem costura.
+        vec2 w = position_world.xz;
+        float grao   = Hash(vec3(mod(floor(w * 25.0), 997.0), 0.0));
+        float mancha = Hash(vec3(mod(floor(w * 1.5), 997.0), 1.0));
+        Kd = vec3(0.16, 0.165, 0.17) * (0.80 + 0.25 * grao) * (0.90 + 0.15 * mancha);
+        Ks = vec3(0.06); q = 8.0; modelo = 1;
+    }
+    else if (object_id == MAT_FAIXA)
+    {
+        // Tinta branca levemente gasta
+        vec2 w = position_world.xz;
+        Kd = vec3(0.85, 0.85, 0.80) * (0.88 + 0.12 * Hash(vec3(mod(floor(w * 30.0), 997.0), 2.0)));
+        modelo = 0;
+    }
+    else if (object_id == MAT_LATARIA)
+    {
+        // Pintura automotiva: cor sólida com brilho especular forte (Blinn-Phong)
+        Kd = base_color;
+        Ks = vec3(0.7); q = 90.0; modelo = 1;
+    }
+    else if (object_id == MAT_MOEDA)
+    {
+        // Ouro: Blinn-Phong com especular amarelado, um leve brilho próprio
+        // e um aro mais escuro (raio medido no plano XY do modelo da esfera)
+        float r = length(position_model.xy);
+        float aro = (r > 0.78 && r < 0.88) ? 0.6 : 1.0;
+        Kd = vec3(1.0, 0.75, 0.18) * aro;
+        Ks = vec3(1.0, 0.9, 0.5); q = 40.0; modelo = 1;
+        emissao = vec3(0.55, 0.38, 0.05) * aro;
+    }
+    else if (object_id == MAT_PINTURA)
+    {
+        Kd = base_color;
         modelo = 0;
     }
     else if (object_id == MAT_UI)
@@ -277,8 +390,12 @@ void main()
         vec4  ll  = dl / d;
         float difuso_lamp = max(0.0, dot(n, ll));
 
+        // Luz ambiente "hemisférica": superfícies viradas para cima recebem
+        // mais luz do céu do que as viradas para baixo
+        vec3 ambiente = ambient_color * (0.8 + 0.2 * n.y);
+
         // Termo difuso de Lambert + termo ambiente
-        cor = Kd * (ambient_color + sun_color * difuso_sol + lamp_color * att * difuso_lamp);
+        cor = Kd * (ambiente + sun_color * difuso_sol + lamp_color * att * difuso_lamp);
 
         if (modelo == 1)
         {
@@ -291,6 +408,22 @@ void main()
         }
 
         cor += emissao;
+    }
+
+    // Neblina da corrida: exponencial quadrática; quanto mais longe da
+    // câmera, mais a cor se aproxima da cor do céu (esconde o fim da estrada)
+    if (fog.a > 0.0)
+    {
+        float d = length(camera_position - p);
+        float f = 1.0 - exp(-(d * fog.a) * (d * fog.a));
+        cor = mix(cor, fog.rgb, f);
+    }
+    // Névoa da casa: a partir de ~25 m, a cor vai se misturando com a do céu
+    else if (object_id != MAT_UI)
+    {
+        float dist = length(camera_position - p);
+        float nevoa = smoothstep(25.0, 70.0, dist);
+        cor = mix(cor, pow(fog_color, vec3(2.2)), nevoa); // céu está em sRGB
     }
 
     // Destaque: mistura a cor final com a cor do destaque
