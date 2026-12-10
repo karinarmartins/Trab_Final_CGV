@@ -15,6 +15,27 @@ textura_gramada.png -> gramado
 textura_arvore.png  -> árvores e arbustos (billboards; o fundo azul é descartado no shader)
 TODO: colocar aqui o link exato de cada imagem no OpenGameArt.
 
+Pista da corrida (data/textures/estrada_3faixas.png):
+"Golgotha Textures: tunnel_road.jpg", por Crack.com (enviada por bart) - licença CC0 (domínio público)
+https://opengameart.org/content/golgotha-textures-tunnelroadjpg
+  A imagem original (512 x 512) tem 4 faixas, com linha amarela no meio. Para a pista
+  de 3 faixas da corrida, juntamos as colunas 0-235 com as colunas 372-511 da original
+  (a emenda fica no meio do asfalto): borda + faixa + tracejado + faixa + tracejado + faixa + borda.
+
+Carros e objetos da corrida (data/textures/corrida/), todas do ambientCG
+(https://ambientcg.com) - licença CC0 (domínio público), versão 1K-JPG, mapa "Color":
+  lataria.png         <- Painted Metal 004   https://ambientcg.com/view?id=PaintedMetal004
+  borracha.png        <- Rubber 004          https://ambientcg.com/view?id=Rubber004
+  plastico.png        <- Plastic 010         https://ambientcg.com/view?id=Plastic010
+  madeira_pintada.png <- Painted Wood 009 C  https://ambientcg.com/view?id=PaintedWood009C
+  telha.png           <- Roofing Tiles 014 A https://ambientcg.com/view?id=RoofingTiles014A
+  concreto.png        <- Concrete 034        https://ambientcg.com/view?id=Concrete034
+  aco.png             <- Metal 055 A         https://ambientcg.com/view?id=Metal055A
+  Cada imagem foi convertida em um mapa de detalhe em tons de cinza (média 0.5, contraste
+  reduzido) e redimensionada para 376 x 512 (tamanho da pista) por
+  tools/preparar_texturas_corrida.py. No shader, a cor de cada objeto é multiplicada por
+  esse mapa, então a mesma imagem serve para carros e objetos de cores diferentes.
+
 Modelos:
 bunny.obj, sphere.obj, plane.obj -> código base da disciplina (INF01047)
 cube.obj -> cubo unitário gerado para este trabalho

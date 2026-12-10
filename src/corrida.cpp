@@ -132,7 +132,9 @@ static float Hash(int k, int sal)
 // ---------------------------------------------------------------------------
 // Auxiliares de desenho
 
-// Cor (sRGB) usada pelos materiais MAT_LATARIA e MAT_PINTURA. O shader faz a
+// Cor (sRGB) usada pelos materiais com base_color (MAT_LATARIA, MAT_PINTURA,
+// MAT_VIDRO e os texturizados da corrida, que multiplicam a cor pela textura,
+// como MAT_PLASTICO e MAT_ACO). O shader faz a
 // correção gamma no final, então convertemos para o espaço linear.
 static void Cor(glm::vec3 c)
 {
@@ -179,16 +181,16 @@ void Corrida_DesenharCarro(const glm::mat4& M, glm::vec3 cor, float giro_rodas, 
         Caixa(M, MAT_LATARIA, glm::vec3(sx * 0.78f, 0.86f, -1.15f), glm::vec3(sx * 0.83f, 1.40f, -1.03f));
     }
 
-    // Vidros (lataria escura e bem brilhante)
+    // Vidros (escuros, lisos e bem brilhantes)
     Cor(glm::vec3(0.10f, 0.13f, 0.18f));
-    Caixa(M, MAT_LATARIA, glm::vec3(-0.80f, 0.86f, -1.12f), glm::vec3(0.80f, 1.36f, 0.68f));
+    Caixa(M, MAT_VIDRO, glm::vec3(-0.80f, 0.86f, -1.12f), glm::vec3(0.80f, 1.36f, 0.68f));
 
-    // Saia entre as rodas, para-choques e grade
-    Cor(glm::vec3(0.14f, 0.14f, 0.16f));
-    Caixa(M, MAT_PINTURA, glm::vec3(-0.86f, 0.24f, -0.90f), glm::vec3(0.86f, 0.42f,  0.90f));
-    Caixa(M, MAT_PINTURA, glm::vec3(-0.92f, 0.26f,  1.94f), glm::vec3(0.92f, 0.48f,  2.08f));
-    Caixa(M, MAT_PINTURA, glm::vec3(-0.92f, 0.26f, -2.08f), glm::vec3(0.92f, 0.48f, -1.94f));
-    Caixa(M, MAT_PINTURA, glm::vec3(-0.45f, 0.52f,  2.00f), glm::vec3(0.45f, 0.70f,  2.02f));
+    // Saia entre as rodas, para-choques e grade (plástico preto texturizado)
+    Cor(glm::vec3(0.16f, 0.16f, 0.18f));
+    Caixa(M, MAT_PLASTICO, glm::vec3(-0.86f, 0.24f, -0.90f), glm::vec3(0.86f, 0.42f,  0.90f));
+    Caixa(M, MAT_PLASTICO, glm::vec3(-0.92f, 0.26f,  1.94f), glm::vec3(0.92f, 0.48f,  2.08f));
+    Caixa(M, MAT_PLASTICO, glm::vec3(-0.92f, 0.26f, -2.08f), glm::vec3(0.92f, 0.48f, -1.94f));
+    Caixa(M, MAT_PLASTICO, glm::vec3(-0.45f, 0.52f,  2.00f), glm::vec3(0.45f, 0.70f,  2.02f));
 
     // Faróis e lanternas (brilho próprio)
     Brilho(glm::vec3(1.0f, 0.97f, 0.85f));
@@ -209,8 +211,8 @@ void Corrida_DesenharCarro(const glm::mat4& M, glm::vec3 cor, float giro_rodas, 
                 R = R * Matrix_Rotate_Y(volante);
             R = R * Matrix_Rotate_X(giro_rodas);
 
-            Cor(glm::vec3(0.07f, 0.07f, 0.07f)); // pneu
-            Cena_DesenharObjeto("the_sphere", R * Matrix_Scale(0.14f, RAIO_RODA, RAIO_RODA), MAT_PINTURA);
+            Cor(glm::vec3(0.09f, 0.09f, 0.09f)); // pneu (borracha)
+            Cena_DesenharObjeto("the_sphere", R * Matrix_Scale(0.14f, RAIO_RODA, RAIO_RODA), MAT_PNEU);
 
             // Calota: uma cruz metálica na face de fora, que deixa ver o giro
             float x0 = sx * 0.125f, x1 = sx * 0.150f;
@@ -960,8 +962,9 @@ static void Poste(float x, float z)
 {
     // O braço aponta para o centro da pista
     glm::mat4 M = Matrix_Translate(x, 0.0f, z) * Matrix_Rotate_Y(x > 0.0f ? -PI / 2.0f : PI / 2.0f);
-    Caixa(M, MAT_METAL, glm::vec3(-0.07f, 0.0f, -0.07f), glm::vec3(0.07f, 5.5f, 0.07f));
-    Caixa(M, MAT_METAL, glm::vec3(-0.04f, 5.35f, 0.0f), glm::vec3(0.04f, 5.45f, 1.6f));
+    Cor(glm::vec3(0.62f, 0.64f, 0.66f)); // aço galvanizado
+    Caixa(M, MAT_ACO, glm::vec3(-0.07f, 0.0f, -0.07f), glm::vec3(0.07f, 5.5f, 0.07f));
+    Caixa(M, MAT_ACO, glm::vec3(-0.04f, 5.35f, 0.0f), glm::vec3(0.04f, 5.45f, 1.6f));
     Cor(glm::vec3(0.92f, 0.92f, 0.85f));
     Caixa(M, MAT_PINTURA, glm::vec3(-0.15f, 5.25f, 1.3f), glm::vec3(0.15f, 5.40f, 1.8f));
 }
@@ -976,18 +979,18 @@ static void Casinha(float x, float z, float h_cor)
     for (int lado = -1; lado <= 1; lado += 2)
     {
         glm::mat4 T = M * Matrix_Translate(lado * 1.9f, 3.2f + 1.05f, 0.0f) * Matrix_Rotate_Z(-lado * 0.55f);
-        Caixa(T, MAT_PINTURA, glm::vec3(-2.25f, -0.08f, -3.3f), glm::vec3(2.25f, 0.08f, 3.3f));
+        Caixa(T, MAT_TELHA, glm::vec3(-2.25f, -0.08f, -3.3f), glm::vec3(2.25f, 0.08f, 3.3f));
     }
     // Empena (fecha os triângulos do telhado de forma simples)
     Caixa(M, MAT_PAREDE_TIJOLO, glm::vec3(-2.0f, 3.2f, -2.9f), glm::vec3(2.0f, 4.3f, 2.9f));
 
     // Porta e janelas na face voltada para a estrada
     float fx = (x > 0.0f) ? -3.52f : 3.52f;
-    Cor(glm::vec3(0.35f, 0.22f, 0.12f));
-    Caixa(M, MAT_PINTURA, glm::vec3(fx - 0.02f, 0.0f, -0.5f), glm::vec3(fx + 0.02f, 2.1f, 0.5f));
-    Cor(glm::vec3(0.55f, 0.70f, 0.85f));
-    Caixa(M, MAT_PINTURA, glm::vec3(fx - 0.02f, 1.2f, -2.4f), glm::vec3(fx + 0.02f, 2.2f, -1.3f));
-    Caixa(M, MAT_PINTURA, glm::vec3(fx - 0.02f, 1.2f,  1.3f), glm::vec3(fx + 0.02f, 2.2f,  2.4f));
+    Cor(glm::vec3(0.45f, 0.28f, 0.15f));
+    Caixa(M, MAT_MADEIRA_PINTADA, glm::vec3(fx - 0.02f, 0.0f, -0.5f), glm::vec3(fx + 0.02f, 2.1f, 0.5f));
+    Cor(glm::vec3(0.45f, 0.58f, 0.72f));
+    Caixa(M, MAT_VIDRO, glm::vec3(fx - 0.02f, 1.2f, -2.4f), glm::vec3(fx + 0.02f, 2.2f, -1.3f));
+    Caixa(M, MAT_VIDRO, glm::vec3(fx - 0.02f, 1.2f,  1.3f), glm::vec3(fx + 0.02f, 2.2f,  2.4f));
 }
 
 static void DesenharEstrada()
@@ -1000,26 +1003,17 @@ static void DesenharEstrada()
     {
         float z0 = k * TAM_BLOCO, z1 = z0 + TAM_BLOCO;
 
-        // Asfalto, meio-fio e gramado dos dois lados
-        Caixa(I, MAT_ASFALTO, glm::vec3(-MEIA_PISTA - 0.4f, -0.10f, z0), glm::vec3(MEIA_PISTA + 0.4f, 0.0f, z1));
+        // Pista (textura com as faixas já pintadas), meio-fio e gramado
+        Caixa(I, MAT_PISTA, glm::vec3(-MEIA_PISTA - 0.4f, -0.10f, z0), glm::vec3(MEIA_PISTA + 0.4f, 0.0f, z1));
         Cor(glm::vec3(0.70f, 0.70f, 0.68f));
         for (int s = -1; s <= 1; s += 2)
         {
-            Caixa(I, MAT_PINTURA, glm::vec3(s * (MEIA_PISTA + 0.4f), -0.10f, z0), glm::vec3(s * (MEIA_PISTA + 0.6f), 0.12f, z1));
+            Caixa(I, MAT_CONCRETO, glm::vec3(s * (MEIA_PISTA + 0.4f), -0.10f, z0), glm::vec3(s * (MEIA_PISTA + 0.6f), 0.12f, z1));
             Caixa(I, MAT_GRAMA,   glm::vec3(s * (MEIA_PISTA + 0.6f), -0.12f, z0), glm::vec3(s * 70.0f, 0.0f, z1));
         }
 
-        // Faixas pintadas: bordas contínuas e divisórias tracejadas
-        for (int s = -1; s <= 1; s += 2)
-        {
-            Caixa(I, MAT_FAIXA, glm::vec3(s * MEIA_PISTA - 0.08f, 0.0f, z0), glm::vec3(s * MEIA_PISTA + 0.08f, 0.006f, z1));
-            for (int i = 0; i < 3; ++i)
-            {
-                float zt = z0 + 8.0f * i + 2.5f;
-                float x  = s * LARGURA_FAIXA / 2.0f;
-                Caixa(I, MAT_FAIXA, glm::vec3(x - 0.07f, 0.0f, zt), glm::vec3(x + 0.07f, 0.006f, zt + 3.0f));
-            }
-        }
+        // As faixas (bordas e divisórias tracejadas) já vêm desenhadas na
+        // textura da pista (MAT_PISTA no fragment shader).
 
         // Cenário sorteado pelo índice do bloco (sempre o mesmo para o mesmo k)
         Poste((k & 1) ? MEIA_PISTA + 1.2f : -MEIA_PISTA - 1.2f, z0 + 12.0f);
@@ -1048,14 +1042,14 @@ static void DesenharObstaculo(const Obstaculo& o)
     switch (o.tipo)
     {
         case OBS_CONE:
-            // Pilha de caixas cada vez menores, laranja com faixa branca
+            // Pilha de caixas cada vez menores, plástico laranja com faixa branca
             Cor(laranja);
-            Caixa(M, MAT_PINTURA, glm::vec3(-0.28f, 0.00f, -0.28f), glm::vec3(0.28f, 0.05f, 0.28f));
-            Caixa(M, MAT_PINTURA, glm::vec3(-0.20f, 0.05f, -0.20f), glm::vec3(0.20f, 0.30f, 0.20f));
-            Caixa(M, MAT_PINTURA, glm::vec3(-0.11f, 0.48f, -0.11f), glm::vec3(0.11f, 0.66f, 0.11f));
-            Caixa(M, MAT_PINTURA, glm::vec3(-0.06f, 0.66f, -0.06f), glm::vec3(0.06f, 0.80f, 0.06f));
+            Caixa(M, MAT_PLASTICO, glm::vec3(-0.28f, 0.00f, -0.28f), glm::vec3(0.28f, 0.05f, 0.28f));
+            Caixa(M, MAT_PLASTICO, glm::vec3(-0.20f, 0.05f, -0.20f), glm::vec3(0.20f, 0.30f, 0.20f));
+            Caixa(M, MAT_PLASTICO, glm::vec3(-0.11f, 0.48f, -0.11f), glm::vec3(0.11f, 0.66f, 0.11f));
+            Caixa(M, MAT_PLASTICO, glm::vec3(-0.06f, 0.66f, -0.06f), glm::vec3(0.06f, 0.80f, 0.06f));
             Cor(branco);
-            Caixa(M, MAT_PINTURA, glm::vec3(-0.155f, 0.30f, -0.155f), glm::vec3(0.155f, 0.48f, 0.155f));
+            Caixa(M, MAT_PLASTICO, glm::vec3(-0.155f, 0.30f, -0.155f), glm::vec3(0.155f, 0.48f, 0.155f));
             break;
 
         case OBS_CAIXAS:
@@ -1068,15 +1062,15 @@ static void DesenharObstaculo(const Obstaculo& o)
             Cor(glm::vec3(0.45f, 0.45f, 0.48f));
             for (int s = -1; s <= 1; s += 2) // pés
             {
-                Caixa(M, MAT_PINTURA, glm::vec3(s * 1.0f - 0.05f, 0.0f, -0.05f), glm::vec3(s * 1.0f + 0.05f, 1.05f, 0.05f));
-                Caixa(M, MAT_PINTURA, glm::vec3(s * 1.0f - 0.08f, 0.0f, -0.25f), glm::vec3(s * 1.0f + 0.08f, 0.06f, 0.25f));
+                Caixa(M, MAT_ACO, glm::vec3(s * 1.0f - 0.05f, 0.0f, -0.05f), glm::vec3(s * 1.0f + 0.05f, 1.05f, 0.05f));
+                Caixa(M, MAT_ACO, glm::vec3(s * 1.0f - 0.08f, 0.0f, -0.25f), glm::vec3(s * 1.0f + 0.08f, 0.06f, 0.25f));
             }
-            // Placa listrada vermelho/branco
+            // Placa de madeira pintada, listrada vermelho/branco
             for (int i = 0; i < 6; ++i)
             {
                 Cor((i % 2) ? branco : glm::vec3(0.85f, 0.10f, 0.08f));
                 float x0 = -1.2f + 0.4f * i;
-                Caixa(M, MAT_PINTURA, glm::vec3(x0, 0.6f, -0.07f), glm::vec3(x0 + 0.4f, 1.05f, 0.07f));
+                Caixa(M, MAT_MADEIRA_PINTADA, glm::vec3(x0, 0.6f, -0.07f), glm::vec3(x0 + 0.4f, 1.05f, 0.07f));
             }
             break;
         }

@@ -62,11 +62,35 @@ enum Material
     MAT_PEDRA          = 16, // calçada
     MAT_FOLHAGEM       = 17, // árvores e arbustos (billboards)
     MAT_TELA           = 18, // tela da televisão
+<<<<<<< refs/remotes/origin/evento_carro
     MAT_ASFALTO        = 19, // rua (textura procedural)
     MAT_FAIXA          = 20, // tinta branca das faixas da rua
     MAT_LATARIA        = 21, // pintura brilhante do carro (cor em base_color)
     MAT_MOEDA          = 22, // moedas douradas do evento bônus
     MAT_PINTURA        = 23, // cor sólida com iluminação (cor em base_color)
+=======
+    MAT_SOMBRA         = 19, // sombra de contato (disco semitransparente no chão)
+    MAT_PLANTA         = 20, // folhas dos vasos de planta
+    MAT_CABELO         = 21, // cabelo do personagem
+    MAT_OLHO           = 22, // olhos da personagem (textura)
+    MAT_SAPATO         = 23, // sandálias da personagem (textura)
+    MAT_VESTIDO        = 24, // vestido da personagem (textura)
+    MAT_ASFALTO        = 25, // rua (textura procedural)
+    MAT_FAIXA          = 26, // tinta branca das faixas da rua
+    MAT_LATARIA        = 27, // pintura brilhante do carro (cor em base_color)
+    MAT_MOEDA          = 28, // moedas douradas do evento bônus
+    MAT_PINTURA        = 29, // cor sólida com iluminação (cor em base_color)
+    MAT_PISTA          = 30, // pista de 3 faixas da corrida (textura com as faixas pintadas)
+    // Corrida: detalhes de textura (camadas do texture array) multiplicados
+    // pela cor em base_color
+    MAT_PNEU           = 31, // borracha
+    MAT_PLASTICO       = 32, // cones, para-choques, chassi
+    MAT_MADEIRA_PINTADA = 33, // barreiras listradas
+    MAT_TELHA          = 34, // telhado das casinhas
+    MAT_CONCRETO       = 35, // meio-fio
+    MAT_ACO            = 36, // postes, pés das barreiras
+    MAT_VIDRO          = 37, // vidros (cor em base_color, sem textura, bem brilhante)
+>>>>>>> local
 };
 
 // Lista de todos os móveis da casa. Pode ser alterada em tempo de execução.
