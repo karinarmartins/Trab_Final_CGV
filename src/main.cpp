@@ -131,6 +131,7 @@ void BuildTrianglesAndAddToVirtualScene(ObjModel*); // Constrói representação
 void ComputeNormals(ObjModel* model); // Computa normais de um ObjModel, caso não existam.
 void LoadShadersFromFiles(); // Carrega os shaders de vértice e fragmento, criando um programa de GPU
 void LoadTextureImage(const char* filename); // Função que carrega imagens de textura
+void LoadTextureArray(const std::vector<std::string>& arquivos); // Várias imagens em um GL_TEXTURE_2D_ARRAY
 void DrawVirtualObject(const char* object_name); // Desenha um objeto armazenado em g_VirtualScene
 GLuint LoadShader_Vertex(const char* filename);   // Carrega um vertex shader
 GLuint LoadShader_Fragment(const char* filename); // Carrega um fragment shader
@@ -234,6 +235,11 @@ GLint g_fog_color_uniform;
 GLint g_base_color_uniform;
 GLint g_fog_uniform;
 
+// Imagens carregadas com LoadTextureImage() em main() ("TextureImage0" a
+// "TextureImage14" no shader). O texture array da corrida vem logo depois,
+// na unidade NUM_TEXTURAS_CASA.
+static const int NUM_TEXTURAS_CASA = 15;
+
 // Número de texturas carregadas pela função LoadTextureImage()
 GLuint g_NumLoadedTextures = 0;
 
@@ -330,6 +336,28 @@ int main(int argc, char* argv[])
     LoadTextureImage("../../data/textures/personagem_olho.png");          // TextureImage12: olhos da personagem
     LoadTextureImage("../../data/textures/vestido.jpg");                  // TextureImage13: vestido da personagem
     LoadTextureImage("../../data/textures/sapatos.jpg");                  // TextureImage14: sandálias da personagem
+
+    // Texturas da corrida (evento bônus): todas na MESMA unidade de textura,
+    // como camadas de um texture array ("TexturasCorrida" no shader), que
+    // ocupa uma só unidade de textura (o OpenGL 3.3 só garante 16 unidades no
+    // fragment shader; é o limite no macOS). A ORDEM define o número da camada
+    // (CAMADA_* em shader_fragment.glsl). Todas têm o tamanho da pista; as
+    // outras são geradas por tools/preparar_texturas_corrida.py.
+    LoadTextureArray({
+        "../../data/textures/estrada_3faixas.png",         // 0: pista de 3 faixas
+        "../../data/textures/corrida/lataria.png",         // 1: lataria dos carros
+        "../../data/textures/corrida/borracha.png",        // 2: pneus
+        "../../data/textures/corrida/plastico.png",        // 3: cones, para-choques
+        "../../data/textures/corrida/madeira_pintada.png", // 4: barreiras
+        "../../data/textures/corrida/telha.png",           // 5: telhados
+        "../../data/textures/corrida/concreto.png",        // 6: meio-fio
+        "../../data/textures/corrida/aco.png",             // 7: postes
+    });
+    if (g_NumLoadedTextures != (GLuint)NUM_TEXTURAS_CASA + 1)
+    {
+        fprintf(stderr, "ERROR: atualize NUM_TEXTURAS_CASA (main.cpp) com o numero de LoadTextureImage().\n");
+        std::exit(EXIT_FAILURE);
+    }
 
     // Construímos a representação de objetos geométricos através de malhas de triângulos
     ObjModel spheremodel("../../data/sphere.obj");
@@ -563,6 +591,45 @@ int main(int argc, char* argv[])
     return 0;
 }
 
+// Cria o "sampler" (como a textura é amostrada) usado por todas as texturas:
+// repetição, mipmap trilinear e filtragem anisotrópica.
+static GLuint CriarSampler()
+{
+    GLuint sampler_id;
+    glGenSamplers(1, &sampler_id);
+
+    // Veja slides 95-96 do documento Aula_20_Mapeamento_de_Texturas.pdf
+    // GL_REPEAT: coordenadas de textura fora de [0,1] repetem a imagem, o
+    // que permite "ladrilhar" pisos e paredes sem esticar a textura.
+    glSamplerParameteri(sampler_id, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glSamplerParameteri(sampler_id, GL_TEXTURE_WRAP_T, GL_REPEAT);
+
+    // Parâmetros de amostragem da textura.
+    glSamplerParameteri(sampler_id, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glSamplerParameteri(sampler_id, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    // Filtragem anisotrópica: superfícies vistas em ângulo rasante (a pista
+    // da corrida, o chão, a rua) ficam nítidas em vez de borradas. Só com
+    // GL_LINEAR_MIPMAP_LINEAR, o mipmap é escolhido pela maior das duas
+    // derivadas da textura na tela, o que borra a direção "comprimida".
+    // É uma extensão (EXT/ARB_texture_filter_anisotropic, núcleo no OpenGL
+    // 4.6) suportada por praticamente todas as GPUs; as constantes não estão
+    // no glad do projeto, então são definidas aqui.
+    {
+        const GLenum TEXTURE_MAX_ANISOTROPY     = 0x84FE;
+        const GLenum MAX_TEXTURE_MAX_ANISOTROPY = 0x84FF;
+        if (glfwExtensionSupported("GL_EXT_texture_filter_anisotropic") ||
+            glfwExtensionSupported("GL_ARB_texture_filter_anisotropic"))
+        {
+            GLfloat maximo = 1.0f;
+            glGetFloatv(MAX_TEXTURE_MAX_ANISOTROPY, &maximo);
+            glSamplerParameterf(sampler_id, TEXTURE_MAX_ANISOTROPY, std::min(16.0f, maximo));
+        }
+    }
+
+    return sampler_id;
+}
+
 // Função que carrega uma imagem para ser utilizada como textura
 void LoadTextureImage(const char* filename)
 {
@@ -585,19 +652,8 @@ void LoadTextureImage(const char* filename)
 
     // Agora criamos objetos na GPU com OpenGL para armazenar a textura
     GLuint texture_id;
-    GLuint sampler_id;
     glGenTextures(1, &texture_id);
-    glGenSamplers(1, &sampler_id);
-
-    // Veja slides 95-96 do documento Aula_20_Mapeamento_de_Texturas.pdf
-    // GL_REPEAT: coordenadas de textura fora de [0,1] repetem a imagem, o
-    // que permite "ladrilhar" pisos e paredes sem esticar a textura.
-    glSamplerParameteri(sampler_id, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glSamplerParameteri(sampler_id, GL_TEXTURE_WRAP_T, GL_REPEAT);
-
-    // Parâmetros de amostragem da textura.
-    glSamplerParameteri(sampler_id, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glSamplerParameteri(sampler_id, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    GLuint sampler_id = CriarSampler();
 
     // Agora enviamos a imagem lida do disco para a GPU
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -613,6 +669,52 @@ void LoadTextureImage(const char* filename)
     glBindSampler(textureunit, sampler_id);
 
     stbi_image_free(data);
+
+    g_NumLoadedTextures += 1;
+}
+
+// Carrega várias imagens DO MESMO TAMANHO como camadas de um texture array
+// (GL_TEXTURE_2D_ARRAY), que ocupa uma única unidade de textura. No shader é
+// um sampler2DArray, amostrado com vec3(u, v, camada).
+void LoadTextureArray(const std::vector<std::string>& arquivos)
+{
+    int largura = 0, altura = 0;
+    std::vector<unsigned char> camadas;
+    stbi_set_flip_vertically_on_load(true);
+    for (size_t i = 0; i < arquivos.size(); ++i)
+    {
+        printf("Carregando imagem \"%s\" (camada %d)... ", arquivos[i].c_str(), (int)i);
+        int w, h, canais;
+        unsigned char* data = stbi_load(arquivos[i].c_str(), &w, &h, &canais, 3);
+        if (data == NULL)
+        {
+            fprintf(stderr, "ERROR: Cannot open image file \"%s\".\n", arquivos[i].c_str());
+            std::exit(EXIT_FAILURE);
+        }
+        if (i == 0) { largura = w; altura = h; }
+        if (w != largura || h != altura)
+        {
+            fprintf(stderr, "ERROR: \"%s\" tem %dx%d, mas as camadas do texture array devem ter %dx%d "
+                            "(rode tools/preparar_texturas_corrida.py).\n", arquivos[i].c_str(), w, h, largura, altura);
+            std::exit(EXIT_FAILURE);
+        }
+        camadas.insert(camadas.end(), data, data + (size_t)w * h * 3);
+        stbi_image_free(data);
+        printf("OK (%dx%d).\n", w, h);
+    }
+
+    GLuint texture_id;
+    glGenTextures(1, &texture_id);
+    GLuint sampler_id = CriarSampler();
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    GLuint textureunit = g_NumLoadedTextures;
+    glActiveTexture(GL_TEXTURE0 + textureunit);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, texture_id);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_SRGB8, largura, altura, (GLsizei)arquivos.size(),
+                 0, GL_RGB, GL_UNSIGNED_BYTE, camadas.data());
+    glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+    glBindSampler(textureunit, sampler_id);
 
     g_NumLoadedTextures += 1;
 }
@@ -725,12 +827,14 @@ void LoadShadersFromFiles()
 
     // Variáveis em "shader_fragment.glsl" para acesso das imagens de textura
     glUseProgram(g_GpuProgramID);
-    for (int i = 0; i < 15; ++i)
+    for (int i = 0; i < NUM_TEXTURAS_CASA; ++i) // uma por LoadTextureImage() em main()
     {
         char nome[32];
         snprintf(nome, sizeof(nome), "TextureImage%d", i);
         glUniform1i(glGetUniformLocation(g_GpuProgramID, nome), i);
     }
+    // O texture array da corrida é carregado logo depois delas
+    glUniform1i(glGetUniformLocation(g_GpuProgramID, "TexturasCorrida"), NUM_TEXTURAS_CASA);
     glUseProgram(0);
 }
 

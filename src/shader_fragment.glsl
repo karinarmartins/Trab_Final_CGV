@@ -45,6 +45,14 @@ uniform mat4 projection;
 #define MAT_LATARIA        27
 #define MAT_MOEDA          28
 #define MAT_PINTURA        29
+#define MAT_PISTA          30
+#define MAT_PNEU           31
+#define MAT_PLASTICO       32
+#define MAT_MADEIRA_PINTADA 33
+#define MAT_TELHA          34
+#define MAT_CONCRETO       35
+#define MAT_ACO            36
+#define MAT_VIDRO          37
 uniform int object_id;
 
 // Cor base de MAT_LATARIA e MAT_PINTURA (carros, cones, placas...), em
@@ -114,6 +122,21 @@ uniform sampler2D TextureImage12; // olhos da personagem
 uniform sampler2D TextureImage13; // vestido da personagem
 uniform sampler2D TextureImage14; // sandálias da personagem
 
+// Texturas da corrida: camadas de um único texture array (veja
+// LoadTextureArray em main.cpp), amostradas com vec3(u, v, camada). As
+// camadas 1 a 7 são mapas de detalhe em tons de cinza (média 0.5) que são
+// multiplicados pela cor do objeto (base_color), então a mesma imagem serve
+// para carros e objetos de cores diferentes.
+uniform sampler2DArray TexturasCorrida;
+#define CAMADA_PISTA    0.0
+#define CAMADA_LATARIA  1.0
+#define CAMADA_BORRACHA 2.0
+#define CAMADA_PLASTICO 3.0
+#define CAMADA_MADEIRA  4.0
+#define CAMADA_TELHA    5.0
+#define CAMADA_CONCRETO 6.0
+#define CAMADA_ACO      7.0
+
 out vec4 color;
 
 #define M_PI   3.14159265358979323846
@@ -132,6 +155,16 @@ vec2 ProjecaoPlanar(float metros_por_repeticao)
     else if (a.y >= a.x && a.y >= a.z) uv = p.xz;
     else                               uv = p.xy;
     return uv / metros_por_repeticao;
+}
+
+// Cor do objeto (base_color) com os detalhes de uma camada da corrida. A
+// imagem é guardada no tamanho da pista (não quadrada), mas como as
+// coordenadas estão em metros nos dois eixos ela aparece com a proporção
+// original.
+vec3 CorTingida(float camada, float metros_por_repeticao)
+{
+    vec3 detalhe = texture(TexturasCorrida, vec3(ProjecaoPlanar(metros_por_repeticao), camada)).rgb;
+    return base_color * 2.0 * detalhe;
 }
 
 // Ruído simples para texturas procedurais
@@ -336,6 +369,37 @@ void main()
         Kd = vec3(0.16, 0.165, 0.17) * (0.80 + 0.25 * grao) * (0.90 + 0.15 * mancha);
         Ks = vec3(0.06); q = 8.0; modelo = 1;
     }
+    else if (object_id == MAT_PISTA)
+    {
+        // Pista da corrida: textura de estrada com 3 faixas já pintadas
+        // (estrada_3faixas.png, 376 x 512 px). Como no asfalto, usamos as
+        // coordenadas do MUNDO (x atravessa a pista, z vai ao longo dela),
+        // então os blocos da estrada emendam sem costura.
+        // Na imagem, as linhas de borda estão nas colunas 21 e 353, que
+        // devem cair em x = -3.9 e x = +3.9 (MEIA_PISTA em corrida.cpp):
+        // 332 px / 7.8 m = 42.56 px por metro, centro (x = 0) na coluna 187.
+        // A imagem se repete a cada 512 / 42.56 = 12 m ao longo da pista.
+        const float PX_POR_METRO = 42.56;
+        vec2 w = position_world.xz;
+        vec2 uv = vec2((187.0 + w.x * PX_POR_METRO) / 376.0,
+                       w.y * PX_POR_METRO / 512.0);
+        // Perto da câmera a imagem é ampliada (cada texel ocupa vários
+        // pixels) e o filtro bilinear borra as linhas finas (a linha branca
+        // da borda tem 1 texel). Filtro "bilinear nítido": dentro de cada
+        // texel a cor é constante, e a transição para o vizinho ocupa só ~1
+        // pixel da tela (antialiasing). Longe (texel menor que um pixel) não
+        // muda nada. textureGrad usa as derivadas originais, para o mipmap e
+        // a filtragem anisotrópica continuarem corretos.
+        vec2 tam = vec2(textureSize(TexturasCorrida, 0).xy);
+        vec2 px  = uv * tam - 0.5;
+        vec2 ini = floor(px);
+        vec2 fr  = px - ini;
+        vec2 tpp = min(fwidth(px), vec2(1.0)); // texels por pixel (<= 1: ampliando)
+        fr = clamp((fr - 0.5) / max(tpp, vec2(1e-3)) + 0.5, 0.0, 1.0);
+        vec2 uv_nitido = (ini + fr + 0.5) / tam;
+        Kd = textureGrad(TexturasCorrida, vec3(uv_nitido, CAMADA_PISTA), dFdx(uv), dFdy(uv)).rgb;
+        Ks = vec3(0.06); q = 8.0; modelo = 1;
+    }
     else if (object_id == MAT_FAIXA)
     {
         // Tinta branca levemente gasta
@@ -345,9 +409,48 @@ void main()
     }
     else if (object_id == MAT_LATARIA)
     {
-        // Pintura automotiva: cor sólida com brilho especular forte (Blinn-Phong)
-        Kd = base_color;
+        // Pintura automotiva: cor do carro com riscos e desgaste (textura)
+        // e brilho especular forte de verniz (Blinn-Phong)
+        Kd = CorTingida(CAMADA_LATARIA, 2.5);
         Ks = vec3(0.7); q = 90.0; modelo = 1;
+    }
+    else if (object_id == MAT_PNEU)
+    {
+        // Borracha: quase sem brilho
+        Kd = CorTingida(CAMADA_BORRACHA, 0.35);
+        Ks = vec3(0.04); q = 8.0; modelo = 1;
+    }
+    else if (object_id == MAT_PLASTICO)
+    {
+        Kd = CorTingida(CAMADA_PLASTICO, 0.6);
+        Ks = vec3(0.25); q = 30.0; modelo = 1;
+    }
+    else if (object_id == MAT_MADEIRA_PINTADA)
+    {
+        Kd = CorTingida(CAMADA_MADEIRA, 1.0);
+        Ks = vec3(0.08); q = 10.0; modelo = 1;
+    }
+    else if (object_id == MAT_TELHA)
+    {
+        Kd = CorTingida(CAMADA_TELHA, 1.6);
+        Ks = vec3(0.10); q = 12.0; modelo = 1;
+    }
+    else if (object_id == MAT_CONCRETO)
+    {
+        Kd = CorTingida(CAMADA_CONCRETO, 1.2);
+        Ks = vec3(0.04); q = 6.0; modelo = 1;
+    }
+    else if (object_id == MAT_ACO)
+    {
+        Kd = CorTingida(CAMADA_ACO, 1.0);
+        Ks = vec3(0.55); q = 40.0; modelo = 1;
+    }
+    else if (object_id == MAT_VIDRO)
+    {
+        // Vidro liso: cor sólida, reflexo especular forte e concentrado, e
+        // um leve reflexo do céu nas superfícies viradas para cima
+        Kd = base_color * (0.85 + 0.35 * max(0.0, n.y));
+        Ks = vec3(0.9); q = 140.0; modelo = 1;
     }
     else if (object_id == MAT_MOEDA)
     {
