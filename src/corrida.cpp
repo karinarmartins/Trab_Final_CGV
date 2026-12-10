@@ -941,7 +941,7 @@ static void EnviarIluminacao()
     glUniform4f(g_sun_direction_uniform, -0.45f, 0.80f, -0.40f, 0.0f);
     glUniform3f(g_sun_color_uniform, 1.0f, 0.95f, 0.85f);
     glUniform3f(g_ambient_color_uniform, 0.28f, 0.30f, 0.34f);
-    glUniform4f(g_lamp_position_uniform, 0.0f, -1000.0f, 0.0f, 1.0f);
+    glUniform1i(g_lamp_count_uniform, 0);
     glUniform3f(g_lamp_color_uniform, 0.0f, 0.0f, 0.0f);
     glUniform1f(g_time_uniform, g_TempoTotal);
     glUniform1i(g_tv_on_uniform, 0);

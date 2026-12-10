@@ -227,6 +227,7 @@ GLint g_highlight_uniform;
 GLint g_sun_color_uniform;
 GLint g_ambient_color_uniform;
 GLint g_lamp_color_uniform;
+GLint g_lamp_count_uniform;
 GLint g_time_uniform;
 GLint g_tv_on_uniform;
 GLint g_fog_color_uniform;
@@ -711,6 +712,7 @@ void LoadShadersFromFiles()
     g_object_scale_uniform   = glGetUniformLocation(g_GpuProgramID, "object_scale");
     g_sun_direction_uniform  = glGetUniformLocation(g_GpuProgramID, "sun_direction");
     g_lamp_position_uniform  = glGetUniformLocation(g_GpuProgramID, "lamp_position");
+    g_lamp_count_uniform     = glGetUniformLocation(g_GpuProgramID, "lamp_count");
     g_highlight_uniform      = glGetUniformLocation(g_GpuProgramID, "highlight");
     g_sun_color_uniform      = glGetUniformLocation(g_GpuProgramID, "sun_color");
     g_ambient_color_uniform  = glGetUniformLocation(g_GpuProgramID, "ambient_color");

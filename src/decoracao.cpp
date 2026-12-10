@@ -8,6 +8,9 @@
 #include "ui.h"
 
 #include <GLFW/glfw3.h>
+#include <cmath>
+#include <vector>
+#include "matrices.h"
 
 bool g_ModoDecoracao = false;
 
@@ -17,6 +20,44 @@ static int       g_Carregando = -1;   // índice do móvel na mão, ou -1
 static bool      g_EhNovo     = false; // móvel recém-criado (Esc remove)
 static glm::vec3 g_PosOriginal;
 static float     g_RotOriginal;
+
+// Enfeites (estátua, vaso) que estavam em cima do móvel pego: vão junto com
+// ele. Guardamos a posição e a rotação de cada um no sistema do móvel.
+struct EnfeiteCarregado { int indice; glm::vec3 local; float rot_local; };
+static std::vector<EnfeiteCarregado> g_EnfeitesJuntos;
+
+static void PegarEnfeitesEmCima(int i)
+{
+    g_EnfeitesJuntos.clear();
+    const Movel& m = g_Moveis[i];
+    if (Cena_EhEnfeite(m.tipo))
+        return;
+    AABB c = Cena_AABBDoMovel(m);
+    glm::mat4 inv = Matrix_Rotate_Y(-m.rotacao_y) * Matrix_Translate(-m.posicao.x, -m.posicao.y, -m.posicao.z);
+    for (size_t k = 0; k < g_Moveis.size(); ++k)
+    {
+        const Movel& e = g_Moveis[k];
+        if (!Cena_EhEnfeite(e.tipo) || !Intersecao_PontoXZ_AABB(e.posicao.x, e.posicao.z, c) ||
+            std::fabs(e.posicao.y - c.max.y) > 0.05f)
+            continue;
+        glm::vec3 local = glm::vec3(inv * glm::vec4(e.posicao, 1.0f));
+        g_EnfeitesJuntos.push_back({ (int)k, local, e.rotacao_y - m.rotacao_y });
+    }
+}
+
+// Reposiciona os enfeites que vão junto com o móvel na mão
+static void MoverEnfeitesJuntos()
+{
+    if (g_Carregando < 0)
+        return;
+    const Movel& m = g_Moveis[g_Carregando];
+    glm::mat4 M = Matrix_Translate(m.posicao.x, m.posicao.y, m.posicao.z) * Matrix_Rotate_Y(m.rotacao_y);
+    for (const EnfeiteCarregado& e : g_EnfeitesJuntos)
+    {
+        g_Moveis[e.indice].posicao   = glm::vec3(M * glm::vec4(e.local, 1.0f));
+        g_Moveis[e.indice].rotacao_y = m.rotacao_y + e.rot_local;
+    }
+}
 
 bool Decoracao_Carregando()
 {
@@ -51,11 +92,15 @@ static void Confirmar()
         UI_Aviso("Comprou " + Loja_Nome(tipo) + " por " + std::to_string(preco) + " moedas", true);
         Missoes_EventoCompra(tipo);
     }
+    if (Cena_MovelBloqueiaPorta(g_Carregando))
+        UI_Aviso("Atencao: este movel bloqueia uma porta", false);
     Soltar();
 }
 
 static void Soltar()
 {
+    g_EnfeitesJuntos.clear();
+    Cena_AjustarEnfeites(); // apoia os enfeites no que ficou embaixo deles
     g_Carregando     = -1;
     g_MovelDestacado = -1;
     g_DestaqueValido = true;
@@ -71,6 +116,7 @@ static void Cancelar()
     {
         g_Moveis[g_Carregando].posicao   = g_PosOriginal;
         g_Moveis[g_Carregando].rotacao_y = g_RotOriginal;
+        MoverEnfeitesJuntos(); // voltam junto
     }
     Soltar();
 }
@@ -105,6 +151,7 @@ void Decoracao_Atualizar(const Raio& raio)
         // Enfeites (estátua, vaso) ficam em cima do móvel que estiver embaixo
         if (Cena_EhEnfeite(m.tipo))
             m.posicao.y = Cena_AlturaApoio(p.x, p.z, g_Carregando);
+        MoverEnfeitesJuntos();
     }
 
     g_MovelDestacado = g_Carregando;
@@ -132,6 +179,8 @@ void Decoracao_Clique(const Raio& raio)
         g_EhNovo      = false;
         g_PosOriginal = g_Moveis[i].posicao;
         g_RotOriginal = g_Moveis[i].rotacao_y;
+        PegarEnfeitesEmCima(i);
+        Personagem_MovelMovido(i); // se estava sendo usado, o personagem levanta
     }
 }
 
@@ -144,6 +193,7 @@ void Decoracao_Tecla(int key, const Raio& raio)
     {
         if (key == GLFW_KEY_Q) g_Moveis[g_Carregando].rotacao_y += PI / 2.0f;
         if (key == GLFW_KEY_E) g_Moveis[g_Carregando].rotacao_y -= PI / 2.0f;
+        MoverEnfeitesJuntos();
         if (key == GLFW_KEY_ESCAPE) Cancelar();
         if (key == GLFW_KEY_DELETE || key == GLFW_KEY_BACKSPACE)
         {
@@ -158,6 +208,7 @@ void Decoracao_Tecla(int key, const Raio& raio)
             int valor = Loja_PrecoVenda(tipo);
             Loja_Ganhar(valor);
             UI_Aviso("Vendeu " + Loja_Nome(tipo) + ": +" + std::to_string(valor) + " moedas", true);
+            g_EnfeitesJuntos.clear(); // os índices mudam; os enfeites caem no chão
             g_Moveis.erase(g_Moveis.begin() + i);
             Personagem_MovelRemovido(i);
             Soltar();

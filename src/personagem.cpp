@@ -13,6 +13,7 @@
 #include "corrida.h"
 #include "matrices.h"
 #include "esqueleto.h"
+#include "ui.h"
 #include <GLFW/glfw3.h> // glfwGetTime (piscar dos olhos e transições)
 
 Personagem g_Personagem;
@@ -24,6 +25,7 @@ static std::vector<glm::vec3> g_Rota;
 // estiver bloqueado, e por quanto tempo já está contornando.
 static float g_LadoDesvio  = 0.0f;
 static float g_TempoDesvio = 0.0f;
+static int   g_Replanejamentos = 0; // rotas recalculadas desde o último comando
 
 static const float VELOCIDADE      = 1.6f;  // metros por segundo
 static const float VELOCIDADE_GIRO = 10.0f; // quão rápido vira para a direção do movimento
@@ -87,8 +89,23 @@ std::vector<Acao> Personagem_AcoesDoMovel(int movel)
     return acoes;
 }
 
-std::string Personagem_NomeAcao(Acao acao)
+// Televisão mais próxima do móvel "movel" (o sofá, para "Assistir TV"), ou -1
+static int TVMaisProxima(int movel)
 {
+    int melhor = -1;
+    float melhor_d = 1e30f;
+    for (size_t i = 0; i < g_Moveis.size(); ++i)
+        if (g_Moveis[i].tipo == TELEVISAO)
+        {
+            float d = glm::length(g_Moveis[i].posicao - g_Moveis[movel].posicao);
+            if (d < melhor_d) { melhor_d = d; melhor = (int)i; }
+        }
+    return melhor;
+}
+
+std::string Personagem_NomeAcao(Acao acao, int movel)
+{
+    bool tem_movel = (movel >= 0 && movel < (int)g_Moveis.size());
     switch (acao)
     {
         case ACAO_IR:          return "Vir aqui";
@@ -98,8 +115,12 @@ std::string Personagem_NomeAcao(Acao acao)
         case ACAO_LAVAR_MAOS:  return "Lavar as maos";
         case ACAO_SENTAR:      return "Sentar";
         case ACAO_ASSISTIR_TV: return "Assistir TV";
-        case ACAO_LIGAR_TV:    return g_TVLigada ? "Desligar TV" : "Ligar TV";
-        case ACAO_LIGAR_LUZ:   return g_LampadaLigada ? "Apagar luz" : "Acender luz";
+        case ACAO_LIGAR_TV:
+            if (!tem_movel) return "Ligar/desligar TV";
+            return g_Moveis[movel].tv_ligada ? "Desligar TV" : "Ligar TV";
+        case ACAO_LIGAR_LUZ:
+            if (!tem_movel) return "Acender/apagar luz";
+            return g_Moveis[movel].desligado ? "Acender luz" : "Apagar luz";
         case ACAO_DIRIGIR:     return "Dirigir (evento bonus)";
     }
     return "";
@@ -113,7 +134,7 @@ std::string Personagem_Atividade()
     if (P.estado == EST_USANDO)
         return Dados(P.acao).atividade;
     if (P.acao_pendente)
-        return "Indo: " + Personagem_NomeAcao(P.acao);
+        return "Indo: " + Personagem_NomeAcao(P.acao, P.movel);
     return "";
 }
 
@@ -156,9 +177,50 @@ static bool TrechoLivre(glm::vec3 a, glm::vec3 b)
     return true;
 }
 
+// true se há uma parede entre "a" e "b" (raio na altura do quadril). Móveis
+// não contam. Usado para o personagem nunca usar um móvel "através" de uma
+// parede.
+static bool ParedeEntre(glm::vec3 a, glm::vec3 b)
+{
+    a.y = b.y = ALTURA_COLISAO;
+    glm::vec3 d = b - a;
+    float dist = glm::length(d);
+    if (dist < 1e-4f)
+        return false;
+    Raio r = { a, d / dist };
+    return Cena_DistanciaAteParede(r, dist) < dist - 1e-3f;
+}
+
+// Ponto livre (onde o personagem cabe) mais perto de "p", sem parede entre
+// os dois, procurando em anéis de 5 cm até "alcance" metros. Usado quando o
+// ponto ideal está ocupado (ex: o ponto de uso da cadeira fica dentro da
+// mesa). Retorna false se não achar.
+static bool PontoLivreProximo(glm::vec3 p, float alcance, glm::vec3& livre)
+{
+    p.y = 0.0f;
+    if (!Colide(p)) { livre = p; return true; }
+    const float passo = 0.05f;
+    for (float r = passo; r <= alcance + 1e-4f; r += passo)
+    {
+        int n = std::max(8, (int)(2.0f * PI * r / passo));
+        for (int k = 0; k < n; ++k)
+        {
+            float a = 2.0f * PI * k / n;
+            glm::vec3 q = p + glm::vec3(std::cos(a), 0.0f, std::sin(a)) * r;
+            if (!Colide(q) && !ParedeEntre(p, q))
+            {
+                livre = q;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void MontarRota(glm::vec3 de, glm::vec3 para)
 {
     g_Rota.clear();
+    Cena_AtualizarPortas(); // portas travadas por móveis bloqueiam o caminho
     para.y = 0.0f;
 
     int si, sj, gi, gj;
@@ -179,7 +241,8 @@ static void MontarRota(glm::vec3 de, glm::vec3 para)
     };
 
     // Se o destino está bloqueado (ex: ponto dentro de um móvel), usamos a
-    // célula livre mais próxima dele
+    // célula livre mais próxima dele, desde que não haja parede entre ela e
+    // o destino (senão o personagem pararia do outro lado da parede)
     bool destino_exato = livre(gi, gj);
     if (!destino_exato)
     {
@@ -188,7 +251,8 @@ static void MontarRota(glm::vec3 de, glm::vec3 para)
         for (int r = 1; r <= 8 && bi < 0; ++r)
             for (int dj = -r; dj <= r; ++dj)
                 for (int di = -r; di <= r; ++di)
-                    if (std::max(std::abs(di), std::abs(dj)) == r && livre(gi + di, gj + dj))
+                    if (std::max(std::abs(di), std::abs(dj)) == r && livre(gi + di, gj + dj) &&
+                        !ParedeEntre(CentroCelula(gi + di, gj + dj), para))
                     {
                         float d = glm::length(CentroCelula(gi + di, gj + dj) - para);
                         if (d < melhor) { melhor = d; bi = gi + di; bj = gj + dj; }
@@ -307,6 +371,7 @@ void Personagem_DefinirDestino(glm::vec3 destino)
     InterromperAcao();
     g_Personagem.destino     = glm::vec3(destino.x, 0.0f, destino.z);
     g_Personagem.tem_destino = true;
+    g_Replanejamentos = 0;
     MontarRota(g_Personagem.posicao, destino);
 }
 
@@ -320,10 +385,28 @@ void Personagem_IniciarAcao(Acao acao, int movel)
     P.acao          = acao;
     P.movel         = movel;
     P.info          = Cena_InfoInteracao(movel);
+    // Se o ponto de uso está ocupado (ex: cadeira encostada na mesa), o
+    // personagem usa o ponto livre mais próximo dele (no mesmo cômodo)
+    glm::vec3 livre;
+    if (PontoLivreProximo(P.info.aproximacao, 0.8f, livre))
+        P.info.aproximacao = livre;
     P.acao_pendente = true;
     P.destino       = P.info.aproximacao;
     P.tem_destino   = true;
+    g_Replanejamentos = 0;
     MontarRota(P.posicao, P.destino);
+}
+
+void Personagem_MovelMovido(int indice)
+{
+    Personagem& P = g_Personagem;
+    if (P.movel != indice || (P.estado == EST_LIVRE && !P.acao_pendente))
+        return;
+    // Para a ação e fica em pé no ponto onde estava usando o móvel (que é
+    // livre: foi escolhido assim em Personagem_IniciarAcao)
+    InterromperAcao();
+    P.tem_destino = false;
+    g_Rota.clear();
 }
 
 void Personagem_MovelRemovido(int indice)
@@ -347,6 +430,29 @@ void Personagem_MovelRemovido(int indice)
 static bool Colide(glm::vec3 p)
 {
     return Cena_EsferaColide(glm::vec3(p.x, ALTURA_COLISAO, p.z), RAIO_COLISAO, -1);
+}
+
+// Colisão "deslizante": se o passo na direção desejada bate em algo, tenta
+// andar só no eixo x ou só no eixo z (paredes e caixas são alinhadas aos
+// eixos), começando pelo componente maior. Retorna true se andou.
+static bool TentarDeslizar(glm::vec3& posicao, glm::vec3 dir, float passo)
+{
+    glm::vec3 sx(dir.x, 0.0f, 0.0f), sz(0.0f, 0.0f, dir.z);
+    glm::vec3 eixos[2] = { sx, sz };
+    if (std::fabs(dir.z) > std::fabs(dir.x)) std::swap(eixos[0], eixos[1]);
+    for (const glm::vec3& e : eixos)
+    {
+        float l = glm::length(e);
+        if (l < 0.2f) // quase perpendicular ao obstáculo: deslizar não ajuda
+            continue;
+        glm::vec3 novo = posicao + e * passo;
+        if (!Colide(novo))
+        {
+            posicao = novo;
+            return true;
+        }
+    }
+    return false;
 }
 
 // Menor diferença entre dois ângulos, no intervalo [-pi, pi]
@@ -376,9 +482,16 @@ static void ComecarAcao()
     }
 
     // Efeitos imediatos
-    if (P.acao == ACAO_LIGAR_TV)    g_TVLigada = !g_TVLigada;
-    if (P.acao == ACAO_LIGAR_LUZ)   g_LampadaLigada = !g_LampadaLigada;
-    if (P.acao == ACAO_ASSISTIR_TV) g_TVLigada = true;
+    bool valido = (P.movel >= 0 && P.movel < (int)g_Moveis.size());
+    if (valido && P.acao == ACAO_LIGAR_TV)
+        g_Moveis[P.movel].tv_ligada = !g_Moveis[P.movel].tv_ligada;
+    if (valido && P.acao == ACAO_LIGAR_LUZ)
+        g_Moveis[P.movel].desligado = !g_Moveis[P.movel].desligado;
+    if (valido && P.acao == ACAO_ASSISTIR_TV)
+    {
+        int tv = TVMaisProxima(P.movel); // liga a TV que fica de frente para o sofá
+        if (tv >= 0) g_Moveis[tv].tv_ligada = true;
+    }
 }
 
 static void AtualizarAcao(float dt, bool interromper)
@@ -460,8 +573,10 @@ void Personagem_Atualizar(float dt)
         glm::vec3 falta = g_Rota.front() - P.posicao;
         falta.y = 0.0f;
         float dist = glm::length(falta);
-        bool final = (g_Rota.size() == 1);
-        if (dist < (final ? 0.05f : 0.15f))
+        // Os pontos intermediários também precisam ser alcançados com
+        // precisão: a rota foi verificada passando exatamente por eles, e
+        // "cortar caminho" faz o personagem raspar nos batentes das portas.
+        if (dist < 0.05f)
         {
             g_Rota.erase(g_Rota.begin());
             if (g_Rota.empty())
@@ -484,9 +599,17 @@ void Personagem_Atualizar(float dt)
 
         glm::vec3 novo = P.posicao + dir * passo;
 
-        // Se o personagem já está sobreposto a algo (ex: um móvel foi criado
-        // em cima dele), deixamos ele andar livremente até sair.
+        // Se o personagem já está sobreposto a algo (ex: uma porta travou
+        // com ele no vão), ele é colocado no ponto livre mais próximo, sem
+        // atravessar paredes. Só se não houver nenhum ele anda livremente.
         bool preso = Colide(P.posicao);
+        glm::vec3 saida;
+        if (preso && PontoLivreProximo(P.posicao, 1.0f, saida))
+        {
+            P.posicao = saida;
+            preso = false;
+            novo = P.posicao + dir * passo;
+        }
 
         // 3) Colisão: tenta o movimento completo; se bater, contorna o
         //    obstáculo andando na perpendicular (sempre para o mesmo lado,
@@ -497,6 +620,10 @@ void Personagem_Atualizar(float dt)
             P.posicao = novo, andando = true;
             g_LadoDesvio = 0.0f;
             g_TempoDesvio = 0.0f;
+        }
+        else if (TentarDeslizar(P.posicao, dir, passo))
+        {
+            andando = true; // deslizou ao longo da parede/móvel
         }
         else
         {
@@ -517,6 +644,14 @@ void Personagem_Atualizar(float dt)
             g_TempoDesvio += dt;
             if (g_LadoDesvio != 0.0f && g_TempoDesvio < 4.0f && !Colide(lateral))
                 P.posicao = lateral, andando = true;
+            else if (g_Replanejamentos < 2 && P.tem_destino)
+            {
+                // Preso: recalcula a rota a partir daqui antes de desistir
+                ++g_Replanejamentos;
+                MontarRota(P.posicao, P.destino);
+                g_LadoDesvio  = 0.0f;
+                g_TempoDesvio = 0.0f;
+            }
             else
             {
                 P.tem_destino = false; // sem saída: desiste
@@ -533,12 +668,20 @@ void Personagem_Atualizar(float dt)
     // 5) Chegou (ou parou) indo para um móvel: começa a ação se está perto
     if (P.acao_pendente && !P.tem_destino)
     {
+        // Ao começar, o personagem é colocado no ponto de uso; isso só é
+        // permitido se ele está perto E não há parede no meio (senão ele
+        // usaria o móvel "através" da parede, ex: de fora da casa).
         glm::vec3 falta = P.info.aproximacao - P.posicao;
         falta.y = 0.0f;
-        if (glm::length(falta) < 1.0f)
+        // Também não pode haver móvel no meio (nada de "atravessar" móveis).
+        if (glm::length(falta) < 1.0f && !ParedeEntre(P.posicao, P.info.aproximacao) &&
+            TrechoLivre(P.posicao, P.info.aproximacao))
             ComecarAcao();
         else
+        {
             P.acao_pendente = false; // caminho bloqueado: desiste
+            UI_Aviso("Nao consigo chegar ate la", false);
+        }
     }
 
     // 6) Animação de caminhada, também baseada em delta t
@@ -594,7 +737,6 @@ void Personagem_Desenhar()
     float s = b * b * (3.0f - 2.0f * b);   // suavizado
     bool morto = Necessidades_Morto();
 
-    float sentado = (em_acao && d.pose == POSE_SENTADO && !morto) ? s : 0.0f;
     float deitado = (em_acao && d.pose == POSE_DEITADO && !morto) ? s : 0.0f;
     float tempo   = (float)glfwGetTime();
 

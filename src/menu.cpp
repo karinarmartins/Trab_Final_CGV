@@ -60,7 +60,7 @@ static void RetanguloOpcao(GLFWwindow* window, int i, float& x0, float& y0, floa
 
     size_t maior = 0;
     for (Acao a : g_Opcoes)
-        maior = std::max(maior, Personagem_NomeAcao(a).size());
+        maior = std::max(maior, Personagem_NomeAcao(a, g_Movel).size());
 
     float largura = (maior + 3) * cw * g_Escala;
     float altura  = 1.9f * lh * g_Escala;
@@ -131,7 +131,7 @@ void Menu_Desenhar(GLFWwindow* window, float cx, float cy)
         {
             float x0, y0, x1, y1;
             RetanguloOpcao(window, i, x0, y0, x1, y1);
-            std::string texto = Personagem_NomeAcao(g_Opcoes[i]);
+            std::string texto = Personagem_NomeAcao(g_Opcoes[i], g_Movel);
             float largura_texto = texto.size() * UI_LarguraCaractere(window);
             UI_Texto(window, texto, (x0 + x1) / 2 - largura_texto / 2, (y0 + y1) / 2);
         }

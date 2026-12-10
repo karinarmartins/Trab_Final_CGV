@@ -27,8 +27,24 @@ uniform int object_id;
 uniform vec4 sun_direction;  // sentido do ponto para o sol
 uniform vec3 sun_color;
 uniform vec3 ambient_color;
-uniform vec4 lamp_position;  // posição da lâmpada (luz pontual)
+#define MAX_LAMPADAS 8        // mesmo valor de cena.h
+uniform vec4 lamp_position[MAX_LAMPADAS]; // posição de cada luminária acesa (luz pontual)
+uniform int  lamp_count;                  // quantas posições acima são válidas
 uniform vec3 lamp_color;
+
+// Cômodo de um ponto (mesma função Cena_Comodo de cena.cpp): 0 = fora da
+// casa, 1 = sala/cozinha, 2 = quarto, 3 = banheiro. As paredes bloqueiam a
+// luz das lâmpadas: cada lâmpada só ilumina os pontos do cômodo dela. As
+// faces das paredes ficam do lado certo (ex: a face x = 0.94 da parede
+// interna pertence à sala e a face x = 1.06, ao quarto).
+int Comodo(vec4 p)
+{
+    if (p.x < -6.0 || p.x > 6.0 || p.z < -4.0 || p.z > 4.0)
+        return 0;
+    if (p.x < 1.0)
+        return 1;
+    return (p.z < 1.0) ? 2 : 3;
+}
 
 // Saídas interpoladas pelo rasterizador
 out vec4 position_world;
@@ -88,14 +104,20 @@ void main()
         gouraud_diffuse  += sun_color * max(0.0, dot(n, ls));
         gouraud_specular += sun_color * pow(max(0.0, dot(n, hs)), 30.0);
 
-        // Lâmpada
-        vec4  dl  = lamp_position - position_world;
-        float d   = length(dl);
-        float att = 1.0 / (1.0 + 0.7 * d * d);
-        vec4  ll  = dl / d;
-        vec4  hl  = normalize(ll + v);
-        gouraud_diffuse  += lamp_color * att * max(0.0, dot(n, ll));
-        gouraud_specular += lamp_color * att * pow(max(0.0, dot(n, hl)), 30.0);
+        // Lâmpadas
+        int comodo = Comodo(position_world);
+        for (int i = 0; i < lamp_count; ++i)
+        {
+            if (Comodo(lamp_position[i]) != comodo)
+                continue; // parede no meio: a luz não chega
+            vec4  dl  = lamp_position[i] - position_world;
+            float d   = length(dl);
+            float att = 1.0 / (1.0 + 0.7 * d * d);
+            vec4  ll  = dl / d;
+            vec4  hl  = normalize(ll + v);
+            gouraud_diffuse  += lamp_color * att * max(0.0, dot(n, ll));
+            gouraud_specular += lamp_color * att * pow(max(0.0, dot(n, hl)), 30.0);
+        }
 
         gouraud_diffuse += ambient_color;
     }

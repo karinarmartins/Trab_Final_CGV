@@ -39,6 +39,10 @@ struct Movel
     TipoMovel tipo;
     glm::vec3 posicao;   // posição da base do móvel (y = 0 no chão)
     float     rotacao_y; // rotação em torno do eixo Y, em radianos
+    // Estado dos aparelhos. Os dois ficam false quando omitidos em
+    // {tipo, posicao, rotacao_y}: luminária nova acesa, TV nova desligada.
+    bool      desligado; // luminária apagada
+    bool      tv_ligada; // televisão ligada
 };
 
 // Materiais. DEVEM ter os mesmos valores dos #define em shader_vertex.glsl e
@@ -94,9 +98,12 @@ extern bool g_DestaqueValido;
 // A colisão continua usando a altura real. Tecla V liga/desliga.
 extern bool g_ParedesRecortadas;
 
-// Estado dos aparelhos (alterados pelas ações do personagem)
-extern bool g_LampadaLigada;
-extern bool g_TVLigada;
+// Cada luminária e cada TV tem o seu estado (Movel::desligado, tv_ligada),
+// alterado pelas ações do personagem.
+
+// Máximo de luminárias acesas iluminando a cena ao mesmo tempo. DEVE ter o
+// mesmo valor do #define em shader_vertex.glsl e shader_fragment.glsl.
+#define MAX_LAMPADAS 8
 
 // Informa a posição da câmera do quadro atual (usada no recorte das paredes).
 void Cena_DefinirPosicaoCamera(glm::vec3 posicao);
@@ -115,8 +122,36 @@ void Cena_Desenhar();
 // Cor do céu na hora atual do jogo (usada no glClearColor).
 glm::vec3 Cena_CorCeu();
 
-// Posição (no mundo) da lâmpada da luminária, usada como fonte de luz pontual.
-glm::vec3 Cena_PosicaoLampada();
+// Posição (no mundo) da lâmpada de cada luminária ACESA (no máximo
+// MAX_LAMPADAS), usadas como fontes de luz pontuais.
+std::vector<glm::vec3> Cena_LuzesLampadas();
+
+// Cômodo de um ponto: 0 = fora da casa, 1 = sala/cozinha, 2 = quarto,
+// 3 = banheiro. A luz de uma lâmpada só ilumina o cômodo dela (as paredes
+// bloqueiam a luz). DEVE ser igual à função Comodo() de shader_fragment.glsl.
+int Cena_Comodo(glm::vec3 p);
+
+// --- Portas --------------------------------------------------------------------
+// As portas abrem sozinhas quando o personagem chega perto, mas a folha
+// para ao encostar em um móvel. Se um móvel não deixa a porta abrir o
+// suficiente para o personagem passar, a porta fica travada: o vão vira um
+// obstáculo (colisão, caminho do personagem e raios das paredes).
+
+// Recalcula até onde cada porta abre (chamada em Cena_Atualizar e antes de
+// calcular o caminho do personagem).
+void  Cena_AtualizarPortas();
+int   Cena_NumPortas();
+bool  Cena_PortaTravada(int porta);
+float Cena_AnguloPorta(int porta);       // ângulo atual (0 = fechada)
+float Cena_AnguloMaximoPorta(int porta); // até onde ela consegue abrir
+
+// true se o móvel de índice "indice" impede alguma porta de abrir ou fica
+// no caminho dela (usado para avisar o jogador no modo decoração).
+bool Cena_MovelBloqueiaPorta(int indice);
+
+// Coloca os enfeites (estátua, vaso) apoiados no móvel que estiver embaixo
+// deles, ou no chão. Chamada depois que um móvel é movido ou vendido.
+void Cena_AjustarEnfeites();
 
 // --- Interação do personagem com os móveis -----------------------------------
 
@@ -178,6 +213,7 @@ extern GLint g_sun_color_uniform;
 extern GLint g_ambient_color_uniform;
 extern GLint g_lamp_position_uniform;
 extern GLint g_lamp_color_uniform;
+extern GLint g_lamp_count_uniform;
 extern GLint g_highlight_uniform;
 extern GLint g_time_uniform;
 extern GLint g_tv_on_uniform;
