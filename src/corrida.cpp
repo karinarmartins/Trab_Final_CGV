@@ -65,6 +65,10 @@ struct Obstaculo
     glm::vec3     vel_ang;   // velocidade angular (eixo * rad/s, no mundo)
     glm::mat4     rotacao;   // orientação, em torno do centro da caixa
     bool          no_chao;   // encostou no chão neste passo da simulação
+    // Tombamento: ponto de apoio (no mundo) em torno do qual o objeto está
+    // girando, para ele girar sem escorregar (veja Tombamento)
+    bool          tem_pivo;
+    glm::vec3     pivo;
 };
 
 struct Moeda
@@ -134,7 +138,9 @@ static float Hash(int k, int sal)
 // ---------------------------------------------------------------------------
 // Auxiliares de desenho
 
-// Cor (sRGB) usada pelos materiais MAT_LATARIA e MAT_PINTURA. O shader faz a
+// Cor (sRGB) usada pelos materiais com base_color (MAT_LATARIA, MAT_PINTURA,
+// MAT_VIDRO e os texturizados da corrida, que multiplicam a cor pela textura,
+// como MAT_PLASTICO e MAT_ACO). O shader faz a
 // correção gamma no final, então convertemos para o espaço linear.
 static void Cor(glm::vec3 c)
 {
@@ -181,16 +187,16 @@ void Corrida_DesenharCarro(const glm::mat4& M, glm::vec3 cor, float giro_rodas, 
         Caixa(M, MAT_LATARIA, glm::vec3(sx * 0.78f, 0.86f, -1.15f), glm::vec3(sx * 0.83f, 1.40f, -1.03f));
     }
 
-    // Vidros (lataria escura e bem brilhante)
+    // Vidros (escuros, lisos e bem brilhantes)
     Cor(glm::vec3(0.10f, 0.13f, 0.18f));
-    Caixa(M, MAT_LATARIA, glm::vec3(-0.80f, 0.86f, -1.12f), glm::vec3(0.80f, 1.36f, 0.68f));
+    Caixa(M, MAT_VIDRO, glm::vec3(-0.80f, 0.86f, -1.12f), glm::vec3(0.80f, 1.36f, 0.68f));
 
-    // Saia entre as rodas, para-choques e grade
-    Cor(glm::vec3(0.14f, 0.14f, 0.16f));
-    Caixa(M, MAT_PINTURA, glm::vec3(-0.86f, 0.24f, -0.90f), glm::vec3(0.86f, 0.42f,  0.90f));
-    Caixa(M, MAT_PINTURA, glm::vec3(-0.92f, 0.26f,  1.94f), glm::vec3(0.92f, 0.48f,  2.08f));
-    Caixa(M, MAT_PINTURA, glm::vec3(-0.92f, 0.26f, -2.08f), glm::vec3(0.92f, 0.48f, -1.94f));
-    Caixa(M, MAT_PINTURA, glm::vec3(-0.45f, 0.52f,  2.00f), glm::vec3(0.45f, 0.70f,  2.02f));
+    // Saia entre as rodas, para-choques e grade (plástico preto texturizado)
+    Cor(glm::vec3(0.16f, 0.16f, 0.18f));
+    Caixa(M, MAT_PLASTICO, glm::vec3(-0.86f, 0.24f, -0.90f), glm::vec3(0.86f, 0.42f,  0.90f));
+    Caixa(M, MAT_PLASTICO, glm::vec3(-0.92f, 0.26f,  1.94f), glm::vec3(0.92f, 0.48f,  2.08f));
+    Caixa(M, MAT_PLASTICO, glm::vec3(-0.92f, 0.26f, -2.08f), glm::vec3(0.92f, 0.48f, -1.94f));
+    Caixa(M, MAT_PLASTICO, glm::vec3(-0.45f, 0.52f,  2.00f), glm::vec3(0.45f, 0.70f,  2.02f));
 
     // Faróis e lanternas (brilho próprio)
     Brilho(glm::vec3(1.0f, 0.97f, 0.85f));
@@ -211,8 +217,8 @@ void Corrida_DesenharCarro(const glm::mat4& M, glm::vec3 cor, float giro_rodas, 
                 R = R * Matrix_Rotate_Y(volante);
             R = R * Matrix_Rotate_X(giro_rodas);
 
-            Cor(glm::vec3(0.07f, 0.07f, 0.07f)); // pneu
-            Cena_DesenharObjeto("the_sphere", R * Matrix_Scale(0.14f, RAIO_RODA, RAIO_RODA), MAT_PINTURA);
+            Cor(glm::vec3(0.09f, 0.09f, 0.09f)); // pneu (borracha)
+            Cena_DesenharObjeto("the_sphere", R * Matrix_Scale(0.14f, RAIO_RODA, RAIO_RODA), MAT_PNEU);
 
             // Calota: uma cruz metálica na face de fora, que deixa ver o giro
             float x0 = sx * 0.125f, x1 = sx * 0.150f;
@@ -254,7 +260,20 @@ static float Massa(TipoObstaculo t)
 static const float MASSA_JOGADOR = 1300.0f;
 static const float GRAVIDADE     = 15.0f; // um pouco maior que 9.8: fica mais "arcade"
 static const float RESTITUICAO   = 0.3f;  // quanto da velocidade sobra depois de um choque
-static const float ATRITO_CHAO   = 9.0f;  // desaceleração (m/s^2) ao deslizar no chão
+
+// Coeficiente de atrito (Coulomb) de cada obstáculo com o asfalto e com os
+// outros objetos: deslizando, a desaceleração é mu * g.
+static float Atrito(TipoObstaculo t)
+{
+    switch (t)
+    {
+        case OBS_CONE:     return 0.6f; // plástico
+        case OBS_CAIXAS:   return 0.8f; // madeira
+        case OBS_BARREIRA: return 0.8f; // madeira e aço
+        case OBS_CARRO:    return 1.0f; // lataria raspando no asfalto
+    }
+    return 0.8f;
+}
 
 static glm::vec3 CentroLocal(TipoObstaculo t)
 {
@@ -349,6 +368,8 @@ static void AdicionarObstaculo(TipoObstaculo tipo, float x, float z)
     o.vel_ang  = glm::vec3(0.0f);
     o.rotacao  = Matrix_Identity();
     o.no_chao  = true;
+    o.tem_pivo = false;
+    o.pivo     = glm::vec3(0.0f);
 
     if (tipo == OBS_CARRO)
     {
@@ -672,8 +693,174 @@ static void ResolverContatos()
             a.vel += n * (imp * inv_a);
             if (b.atingido)
                 b.vel -= n * (imp * inv_b);
+
+            // Atrito entre os dois (Coulomb): impulso tangencial que freia o
+            // deslizamento relativo, limitado a mu * impulso normal. É o que
+            // faz um objeto parar em cima de outro em vez de escorregar.
+            if (imp > 0.0f)
+            {
+                glm::vec3 vr = Velocidade(a) - Velocidade(b);
+                glm::vec3 vt = vr - n * glm::dot(vr, n);
+                float st = glm::length(vt);
+                if (st > 1e-5f)
+                {
+                    float mu = 0.5f * (Atrito(a.tipo) + Atrito(b.tipo));
+                    float jt = std::min(st / (inv_a + inv_b), mu * imp);
+                    glm::vec3 t = vt / st;
+                    a.vel -= t * (jt * inv_a);
+                    if (b.atingido)
+                        b.vel += t * (jt * inv_b);
+                }
+            }
         }
     }
+}
+
+// Meias-dimensões e centro da caixa local
+static glm::vec3 MeiaCaixa(TipoObstaculo t)
+{
+    AABB l = CaixaLocal(t);
+    return (l.max - l.min) * 0.5f;
+}
+
+// Ponto do segmento [a, b] mais próximo de p (no plano XZ)
+static glm::vec2 MaisProximoSegmento(glm::vec2 p, glm::vec2 a, glm::vec2 b)
+{
+    glm::vec2 ab = b - a;
+    float l2 = glm::dot(ab, ab);
+    float t = (l2 > 1e-8f) ? glm::clamp(glm::dot(p - a, ab) / l2, 0.0f, 1.0f) : 0.0f;
+    return a + t * ab;
+}
+
+// Tombamento pela gravidade, para um objeto encostado no chão. Retorna true
+// se ele está tombando (ainda não está apoiado de forma estável).
+//
+//  - Base de apoio: cantos da caixa que tocam o chão (1 = canto, 2 = aresta,
+//    4 = face). Se o centro de massa não está em cima da base, a gravidade
+//    faz um torque em torno do ponto de apoio mais próximo:
+//        torque = r x (m g),  I ~ (4/3) m |r|^2  (caixa girando na aresta)
+//        aceleração angular = torque / I
+//    e o objeto gira em torno desse ponto (sem escorregar, veja PassoFisica).
+//  - Pose "esbelta": apoiado em uma face pequena com o centro de massa alto
+//    (ex: carro de ponta, barreira em pé na ponta, cone de cabeça para
+//    baixo). Na realidade qualquer tranco derruba: ele tomba em torno da
+//    aresta da base, na direção em que volta para a posição normal. A pose
+//    normal (em pé) é sempre estável.
+static bool Tombamento(Obstaculo& o, float h)
+{
+    const glm::vec3 cima(0.0f, 1.0f, 0.0f);
+    glm::mat4 M = MatrizObstaculo(o);
+    AABB l = CaixaLocal(o.tipo);
+
+    glm::vec3 cantos[8];
+    float ymin = 1e30f;
+    for (int i = 0; i < 8; ++i)
+    {
+        glm::vec4 c((i & 1) ? l.max.x : l.min.x, (i & 2) ? l.max.y : l.min.y, (i & 4) ? l.max.z : l.min.z, 1.0f);
+        cantos[i] = glm::vec3(M * c);
+        ymin = std::min(ymin, cantos[i].y);
+    }
+    std::vector<glm::vec2> apoio;
+    for (const glm::vec3& c : cantos)
+        if (c.y < ymin + 0.03f)
+            apoio.push_back(glm::vec2(c.x, c.z));
+
+    glm::vec3 cm = glm::vec3(M * glm::vec4(CentroLocal(o.tipo), 1.0f)); // centro de massa
+    glm::vec2 cm2(cm.x, cm.z);
+
+    // Ordena os pontos da base em volta do centróide (polígono convexo)
+    glm::vec2 centroide(0.0f);
+    for (const glm::vec2& p : apoio) centroide += p;
+    centroide /= (float)apoio.size();
+    std::sort(apoio.begin(), apoio.end(), [&](const glm::vec2& a, const glm::vec2& b) {
+        return std::atan2(a.y - centroide.y, a.x - centroide.x) < std::atan2(b.y - centroide.y, b.x - centroide.x);
+    });
+
+    // Qual eixo local está mais na vertical, e se essa pose é "esbelta"
+    int k = 0; float sinal = 1.0f, maior = -1.0f;
+    for (int i = 0; i < 3; ++i)
+    {
+        float d = glm::dot(glm::vec3(o.rotacao[i]), cima);
+        if (std::fabs(d) > maior) { maior = std::fabs(d); k = i; sinal = (d >= 0.0f) ? 1.0f : -1.0f; }
+    }
+    glm::vec3 e = MeiaCaixa(o.tipo);
+    float largura = std::min(e[(k + 1) % 3], e[(k + 2) % 3]);
+    bool pose_normal = (k == 1 && sinal > 0.0f);
+    bool esbelta = !pose_normal && e[k] > 1.5f * largura;
+
+    // Direção em que o objeto volta para a posição normal: a que leva o
+    // eixo y local ("em pé") para cima; de cabeça para baixo, o eixo x
+    glm::vec3 y_local = glm::vec3(o.rotacao[1]);
+    glm::vec3 dir = -(y_local - cima * glm::dot(y_local, cima));
+    if (glm::length(dir) < 0.1f)
+    {
+        glm::vec3 x_local = glm::vec3(o.rotacao[0]);
+        dir = x_local - cima * glm::dot(x_local, cima);
+    }
+    dir = (glm::length(dir) > 1e-3f) ? glm::normalize(dir) : glm::vec3(1.0f, 0.0f, 0.0f);
+    glm::vec2 dir2(dir.x, dir.z);
+
+    if (esbelta)
+    {
+        // Pose esbelta (ex: carro de ponta): tomba na direção "dir", girando
+        // em torno da aresta da base que fica desse lado, com o torque que
+        // a gravidade faz quando o centro de massa passa da aresta:
+        //   aceleração = m g * largura / I,  I = (4/3) m (altura^2 + largura^2)
+        // Quando ele passa de 45 graus, o eixo vertical muda e a pose deixa
+        // de ser esbelta: daí em diante vale o torque normal (abaixo).
+        float ext = -1e30f;
+        for (const glm::vec2& p : apoio) ext = std::max(ext, glm::dot(p - cm2, dir2));
+        glm::vec2 soma(0.0f); int n = 0;
+        for (const glm::vec2& p : apoio)
+            if (glm::dot(p - cm2, dir2) > ext - 0.03f) { soma += p; ++n; }
+        glm::vec2 p2 = soma / (float)n;
+        float acel = GRAVIDADE * largura / ((4.0f / 3.0f) * (e[k] * e[k] + largura * largura));
+        o.vel_ang += glm::cross(cima, dir) * (acel * h);
+        o.tem_pivo = true;
+        o.pivo = glm::vec3(p2.x, ymin, p2.y);
+        return true;
+    }
+
+    // Centro de massa dentro da base? Senão, ponto de apoio mais próximo dele
+    bool dentro = apoio.size() >= 3;
+    glm::vec2 pivo2 = apoio[0];
+    float melhor = 1e30f;
+    for (size_t i = 0; i < apoio.size(); ++i)
+    {
+        glm::vec2 a = apoio[i], b = apoio[(i + 1) % apoio.size()];
+        if (apoio.size() >= 3)
+        {
+            glm::vec2 ab = b - a, ap = cm2 - a;
+            if (ab.x * ap.y - ab.y * ap.x < -1e-4f) // à direita de uma aresta (sentido anti-horário)
+                dentro = false;
+        }
+        glm::vec2 q = MaisProximoSegmento(cm2, a, b);
+        float d = glm::length(q - cm2);
+        if (d < melhor) { melhor = d; pivo2 = q; }
+    }
+
+    if (!dentro && melhor > 0.005f)
+    {
+        // Torque da gravidade em torno do ponto de apoio
+        glm::vec3 pivo(pivo2.x, ymin, pivo2.y);
+        glm::vec3 r = cm - pivo;
+        glm::vec3 alfa = glm::cross(r, glm::vec3(0.0f, -GRAVIDADE, 0.0f)) / ((4.0f / 3.0f) * glm::dot(r, r));
+        o.vel_ang += alfa * h;
+        o.tem_pivo = true;
+        o.pivo = pivo;
+        return true;
+    }
+
+    if (!dentro)
+    {
+        // Equilibrado exatamente em cima de uma aresta ou canto: um empurrão
+        // pequeno decide o lado, e a gravidade faz o resto
+        o.vel_ang += glm::cross(cima, dir) * (4.0f * h);
+        return true;
+    }
+
+    o.tem_pivo = false;
+    return false; // estável
 }
 
 static void PassoFisica(float h)
@@ -689,7 +876,18 @@ static void PassoFisica(float h)
 
         float w = glm::length(o.vel_ang);
         if (w > 1e-4f)
+        {
+            // Tombando no chão: gira em torno do ponto de apoio (e não do
+            // centro), para a quina que está no chão não escorregar
+            glm::vec3 pivo_local(0.0f);
+            bool travar = o.tem_pivo && glm::length(glm::vec2(o.vel.x, o.vel.z)) < 1.0f;
+            if (travar)
+                pivo_local = glm::vec3(glm::inverse(MatrizObstaculo(o)) * glm::vec4(o.pivo, 1.0f));
             o.rotacao = Matrix_Rotate(w * h, glm::vec4(o.vel_ang / w, 0.0f)) * o.rotacao;
+            if (travar)
+                o.pos += o.pivo - glm::vec3(MatrizObstaculo(o) * glm::vec4(pivo_local, 1.0f));
+        }
+        o.tem_pivo = false;
 
         o.no_chao = false;
         AABB c = CaixaMundo(o);
@@ -702,23 +900,31 @@ static void PassoFisica(float h)
             {
                 float impacto = -o.vel.y;
                 o.vel.y = (impacto > 2.0f) ? impacto * RESTITUICAO : 0.0f; // quica ou para
-                o.vel_ang *= 0.75f;                                       // o choque freia o giro
+                // Só uma batida de verdade freia o giro (apoiado, a gravidade
+                // deixa vel.y um pouco negativa a cada passo, e frear sempre
+                // impediria o objeto de tombar)
+                if (impacto > 2.0f)
+                    o.vel_ang *= 0.75f;
             }
 
-            // Atrito: desacelera o deslizamento horizontal até parar
+            // Atrito de Coulomb: desacelera o deslizamento horizontal (mu * g)
+            // até parar
             glm::vec2 vh(o.vel.x, o.vel.z);
             float v = glm::length(vh);
-            float freio = ATRITO_CHAO * h;
+            float freio = Atrito(o.tipo) * GRAVIDADE * h;
             vh = (v > freio) ? vh * (1.0f - freio / v) : glm::vec2(0.0f);
             o.vel.x = vh.x;
             o.vel.z = vh.y;
             o.vel_ang *= std::exp(-3.0f * h);
 
-            // Assentar: quando está devagar, gira aos poucos até que o eixo
-            // local mais próximo da vertical fique exatamente na vertical
-            // (o objeto termina deitado sobre uma face, e não "flutuando" na
-            // quina)
-            if (v < 2.0f && std::fabs(o.vel.y) < 0.5f)
+            // Tomba se não está apoiado de forma estável (veja Tombamento)
+            bool tombando = Tombamento(o, h);
+
+            // Assentar: quando está devagar e estável, gira aos poucos até
+            // que o eixo local mais próximo da vertical fique exatamente na
+            // vertical (o objeto termina deitado sobre uma face, e não
+            // "flutuando" na quina)
+            if (!tombando && v < 2.0f && std::fabs(o.vel.y) < 0.5f)
             {
                 glm::vec3 cima(0.0f, 1.0f, 0.0f), melhor(0.0f);
                 float maior = -1.0f;
@@ -967,8 +1173,9 @@ static void Poste(float x, float z)
 {
     // O braço aponta para o centro da pista
     glm::mat4 M = Matrix_Translate(x, 0.0f, z) * Matrix_Rotate_Y(x > 0.0f ? -PI / 2.0f : PI / 2.0f);
-    Caixa(M, MAT_METAL, glm::vec3(-0.07f, 0.0f, -0.07f), glm::vec3(0.07f, 5.5f, 0.07f));
-    Caixa(M, MAT_METAL, glm::vec3(-0.04f, 5.35f, 0.0f), glm::vec3(0.04f, 5.45f, 1.6f));
+    Cor(glm::vec3(0.62f, 0.64f, 0.66f)); // aço galvanizado
+    Caixa(M, MAT_ACO, glm::vec3(-0.07f, 0.0f, -0.07f), glm::vec3(0.07f, 5.5f, 0.07f));
+    Caixa(M, MAT_ACO, glm::vec3(-0.04f, 5.35f, 0.0f), glm::vec3(0.04f, 5.45f, 1.6f));
     Cor(glm::vec3(0.92f, 0.92f, 0.85f));
     Caixa(M, MAT_PINTURA, glm::vec3(-0.15f, 5.25f, 1.3f), glm::vec3(0.15f, 5.40f, 1.8f));
 }
@@ -983,18 +1190,18 @@ static void Casinha(float x, float z, float h_cor)
     for (int lado = -1; lado <= 1; lado += 2)
     {
         glm::mat4 T = M * Matrix_Translate(lado * 1.9f, 3.2f + 1.05f, 0.0f) * Matrix_Rotate_Z(-lado * 0.55f);
-        Caixa(T, MAT_PINTURA, glm::vec3(-2.25f, -0.08f, -3.3f), glm::vec3(2.25f, 0.08f, 3.3f));
+        Caixa(T, MAT_TELHA, glm::vec3(-2.25f, -0.08f, -3.3f), glm::vec3(2.25f, 0.08f, 3.3f));
     }
     // Empena (fecha os triângulos do telhado de forma simples)
     Caixa(M, MAT_PAREDE_TIJOLO, glm::vec3(-2.0f, 3.2f, -2.9f), glm::vec3(2.0f, 4.3f, 2.9f));
 
     // Porta e janelas na face voltada para a estrada
     float fx = (x > 0.0f) ? -3.52f : 3.52f;
-    Cor(glm::vec3(0.35f, 0.22f, 0.12f));
-    Caixa(M, MAT_PINTURA, glm::vec3(fx - 0.02f, 0.0f, -0.5f), glm::vec3(fx + 0.02f, 2.1f, 0.5f));
-    Cor(glm::vec3(0.55f, 0.70f, 0.85f));
-    Caixa(M, MAT_PINTURA, glm::vec3(fx - 0.02f, 1.2f, -2.4f), glm::vec3(fx + 0.02f, 2.2f, -1.3f));
-    Caixa(M, MAT_PINTURA, glm::vec3(fx - 0.02f, 1.2f,  1.3f), glm::vec3(fx + 0.02f, 2.2f,  2.4f));
+    Cor(glm::vec3(0.45f, 0.28f, 0.15f));
+    Caixa(M, MAT_MADEIRA_PINTADA, glm::vec3(fx - 0.02f, 0.0f, -0.5f), glm::vec3(fx + 0.02f, 2.1f, 0.5f));
+    Cor(glm::vec3(0.45f, 0.58f, 0.72f));
+    Caixa(M, MAT_VIDRO, glm::vec3(fx - 0.02f, 1.2f, -2.4f), glm::vec3(fx + 0.02f, 2.2f, -1.3f));
+    Caixa(M, MAT_VIDRO, glm::vec3(fx - 0.02f, 1.2f,  1.3f), glm::vec3(fx + 0.02f, 2.2f,  2.4f));
 }
 
 static void DesenharEstrada()
@@ -1007,26 +1214,17 @@ static void DesenharEstrada()
     {
         float z0 = k * TAM_BLOCO, z1 = z0 + TAM_BLOCO;
 
-        // Asfalto, meio-fio e gramado dos dois lados
-        Caixa(I, MAT_ASFALTO, glm::vec3(-MEIA_PISTA - 0.4f, -0.10f, z0), glm::vec3(MEIA_PISTA + 0.4f, 0.0f, z1));
+        // Pista (textura com as faixas já pintadas), meio-fio e gramado
+        Caixa(I, MAT_PISTA, glm::vec3(-MEIA_PISTA - 0.4f, -0.10f, z0), glm::vec3(MEIA_PISTA + 0.4f, 0.0f, z1));
         Cor(glm::vec3(0.70f, 0.70f, 0.68f));
         for (int s = -1; s <= 1; s += 2)
         {
-            Caixa(I, MAT_PINTURA, glm::vec3(s * (MEIA_PISTA + 0.4f), -0.10f, z0), glm::vec3(s * (MEIA_PISTA + 0.6f), 0.12f, z1));
+            Caixa(I, MAT_CONCRETO, glm::vec3(s * (MEIA_PISTA + 0.4f), -0.10f, z0), glm::vec3(s * (MEIA_PISTA + 0.6f), 0.12f, z1));
             Caixa(I, MAT_GRAMA,   glm::vec3(s * (MEIA_PISTA + 0.6f), -0.12f, z0), glm::vec3(s * 70.0f, 0.0f, z1));
         }
 
-        // Faixas pintadas: bordas contínuas e divisórias tracejadas
-        for (int s = -1; s <= 1; s += 2)
-        {
-            Caixa(I, MAT_FAIXA, glm::vec3(s * MEIA_PISTA - 0.08f, 0.0f, z0), glm::vec3(s * MEIA_PISTA + 0.08f, 0.006f, z1));
-            for (int i = 0; i < 3; ++i)
-            {
-                float zt = z0 + 8.0f * i + 2.5f;
-                float x  = s * LARGURA_FAIXA / 2.0f;
-                Caixa(I, MAT_FAIXA, glm::vec3(x - 0.07f, 0.0f, zt), glm::vec3(x + 0.07f, 0.006f, zt + 3.0f));
-            }
-        }
+        // As faixas (bordas e divisórias tracejadas) já vêm desenhadas na
+        // textura da pista (MAT_PISTA no fragment shader).
 
         // Cenário sorteado pelo índice do bloco (sempre o mesmo para o mesmo k)
         Poste((k & 1) ? MEIA_PISTA + 1.2f : -MEIA_PISTA - 1.2f, z0 + 12.0f);
@@ -1055,14 +1253,14 @@ static void DesenharObstaculo(const Obstaculo& o)
     switch (o.tipo)
     {
         case OBS_CONE:
-            // Pilha de caixas cada vez menores, laranja com faixa branca
+            // Pilha de caixas cada vez menores, plástico laranja com faixa branca
             Cor(laranja);
-            Caixa(M, MAT_PINTURA, glm::vec3(-0.28f, 0.00f, -0.28f), glm::vec3(0.28f, 0.05f, 0.28f));
-            Caixa(M, MAT_PINTURA, glm::vec3(-0.20f, 0.05f, -0.20f), glm::vec3(0.20f, 0.30f, 0.20f));
-            Caixa(M, MAT_PINTURA, glm::vec3(-0.11f, 0.48f, -0.11f), glm::vec3(0.11f, 0.66f, 0.11f));
-            Caixa(M, MAT_PINTURA, glm::vec3(-0.06f, 0.66f, -0.06f), glm::vec3(0.06f, 0.80f, 0.06f));
+            Caixa(M, MAT_PLASTICO, glm::vec3(-0.28f, 0.00f, -0.28f), glm::vec3(0.28f, 0.05f, 0.28f));
+            Caixa(M, MAT_PLASTICO, glm::vec3(-0.20f, 0.05f, -0.20f), glm::vec3(0.20f, 0.30f, 0.20f));
+            Caixa(M, MAT_PLASTICO, glm::vec3(-0.11f, 0.48f, -0.11f), glm::vec3(0.11f, 0.66f, 0.11f));
+            Caixa(M, MAT_PLASTICO, glm::vec3(-0.06f, 0.66f, -0.06f), glm::vec3(0.06f, 0.80f, 0.06f));
             Cor(branco);
-            Caixa(M, MAT_PINTURA, glm::vec3(-0.155f, 0.30f, -0.155f), glm::vec3(0.155f, 0.48f, 0.155f));
+            Caixa(M, MAT_PLASTICO, glm::vec3(-0.155f, 0.30f, -0.155f), glm::vec3(0.155f, 0.48f, 0.155f));
             break;
 
         case OBS_CAIXAS:
@@ -1075,15 +1273,15 @@ static void DesenharObstaculo(const Obstaculo& o)
             Cor(glm::vec3(0.45f, 0.45f, 0.48f));
             for (int s = -1; s <= 1; s += 2) // pés
             {
-                Caixa(M, MAT_PINTURA, glm::vec3(s * 1.0f - 0.05f, 0.0f, -0.05f), glm::vec3(s * 1.0f + 0.05f, 1.05f, 0.05f));
-                Caixa(M, MAT_PINTURA, glm::vec3(s * 1.0f - 0.08f, 0.0f, -0.25f), glm::vec3(s * 1.0f + 0.08f, 0.06f, 0.25f));
+                Caixa(M, MAT_ACO, glm::vec3(s * 1.0f - 0.05f, 0.0f, -0.05f), glm::vec3(s * 1.0f + 0.05f, 1.05f, 0.05f));
+                Caixa(M, MAT_ACO, glm::vec3(s * 1.0f - 0.08f, 0.0f, -0.25f), glm::vec3(s * 1.0f + 0.08f, 0.06f, 0.25f));
             }
-            // Placa listrada vermelho/branco
+            // Placa de madeira pintada, listrada vermelho/branco
             for (int i = 0; i < 6; ++i)
             {
                 Cor((i % 2) ? branco : glm::vec3(0.85f, 0.10f, 0.08f));
                 float x0 = -1.2f + 0.4f * i;
-                Caixa(M, MAT_PINTURA, glm::vec3(x0, 0.6f, -0.07f), glm::vec3(x0 + 0.4f, 1.05f, 0.07f));
+                Caixa(M, MAT_MADEIRA_PINTADA, glm::vec3(x0, 0.6f, -0.07f), glm::vec3(x0 + 0.4f, 1.05f, 0.07f));
             }
             break;
         }

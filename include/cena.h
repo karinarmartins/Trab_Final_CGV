@@ -79,6 +79,16 @@ enum Material
     MAT_LATARIA        = 27, // pintura brilhante do carro (cor em base_color)
     MAT_MOEDA          = 28, // moedas douradas do evento bônus
     MAT_PINTURA        = 29, // cor sólida com iluminação (cor em base_color)
+    MAT_PISTA          = 30, // pista de 3 faixas da corrida (textura com as faixas pintadas)
+    // Corrida: detalhes de textura (camadas do texture array) multiplicados
+    // pela cor em base_color
+    MAT_PNEU           = 31, // borracha
+    MAT_PLASTICO       = 32, // cones, para-choques, chassi
+    MAT_MADEIRA_PINTADA = 33, // barreiras listradas
+    MAT_TELHA          = 34, // telhado das casinhas
+    MAT_CONCRETO       = 35, // meio-fio
+    MAT_ACO            = 36, // postes, pés das barreiras
+    MAT_VIDRO          = 37, // vidros (cor em base_color, sem textura, bem brilhante)
 };
 
 // Enfeites (estátua, vaso de planta) ficam em cima de outros móveis e não
