@@ -34,33 +34,19 @@ uniform mat4 projection;
 #define MAT_PEDRA          16
 #define MAT_FOLHAGEM       17
 #define MAT_TELA           18
-<<<<<<< refs/remotes/origin/evento_carro
 #define MAT_ASFALTO        19
 #define MAT_FAIXA          20
 #define MAT_LATARIA        21
 #define MAT_MOEDA          22
 #define MAT_PINTURA        23
-=======
-#define MAT_SOMBRA         19
-#define MAT_PLANTA         20
-#define MAT_CABELO         21
-#define MAT_OLHO           22
-#define MAT_SAPATO         23
-#define MAT_VESTIDO        24
-#define MAT_ASFALTO        25
-#define MAT_FAIXA          26
-#define MAT_LATARIA        27
-#define MAT_MOEDA          28
-#define MAT_PINTURA        29
-#define MAT_PISTA          30
-#define MAT_PNEU           31
-#define MAT_PLASTICO       32
-#define MAT_MADEIRA_PINTADA 33
-#define MAT_TELHA          34
-#define MAT_CONCRETO       35
-#define MAT_ACO            36
-#define MAT_VIDRO          37
->>>>>>> local
+#define MAT_PISTA          24
+#define MAT_PNEU           25
+#define MAT_PLASTICO       26
+#define MAT_MADEIRA_PINTADA 27
+#define MAT_TELHA          28
+#define MAT_CONCRETO       29
+#define MAT_ACO            30
+#define MAT_VIDRO          31
 uniform int object_id;
 
 // Cor base de MAT_LATARIA e MAT_PINTURA (carros, cones, placas...), em

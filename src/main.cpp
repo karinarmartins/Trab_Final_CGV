@@ -230,6 +230,11 @@ GLint g_tv_on_uniform;
 GLint g_base_color_uniform;
 GLint g_fog_uniform;
 
+// Imagens carregadas com LoadTextureImage() em main() ("TextureImage0" a
+// "TextureImage8" no shader). O texture array da corrida vem logo depois,
+// na unidade NUM_TEXTURAS_CASA.
+static const int NUM_TEXTURAS_CASA = 9;
+
 // Número de texturas carregadas pela função LoadTextureImage()
 GLuint g_NumLoadedTextures = 0;
 
@@ -319,9 +324,9 @@ int main(int argc, char* argv[])
     LoadTextureImage("../../data/textures/textura_arvore.png");               // TextureImage8
 
     // Texturas da corrida (evento bônus): todas na MESMA unidade de textura,
-    // como camadas de um texture array ("TexturasCorrida" no shader). O
-    // fragment shader já usa as 15 imagens acima, e o OpenGL 3.3 só garante
-    // 16 unidades (é o limite no macOS). A ORDEM define o número da camada
+    // como camadas de um texture array ("TexturasCorrida" no shader), que
+    // ocupa uma só unidade de textura (o OpenGL 3.3 só garante 16 unidades no
+    // fragment shader; é o limite no macOS). A ORDEM define o número da camada
     // (CAMADA_* em shader_fragment.glsl). Todas têm o tamanho da pista; as
     // outras são geradas por tools/preparar_texturas_corrida.py.
     LoadTextureArray({
@@ -334,6 +339,11 @@ int main(int argc, char* argv[])
         "../../data/textures/corrida/concreto.png",        // 6: meio-fio
         "../../data/textures/corrida/aco.png",             // 7: postes
     });
+    if (g_NumLoadedTextures != (GLuint)NUM_TEXTURAS_CASA + 1)
+    {
+        fprintf(stderr, "ERROR: atualize NUM_TEXTURAS_CASA (main.cpp) com o numero de LoadTextureImage().\n");
+        std::exit(EXIT_FAILURE);
+    }
 
     // Construímos a representação de objetos geométricos através de malhas de triângulos
     ObjModel spheremodel("../../data/sphere.obj");
@@ -770,18 +780,14 @@ void LoadShadersFromFiles()
 
     // Variáveis em "shader_fragment.glsl" para acesso das imagens de textura
     glUseProgram(g_GpuProgramID);
-<<<<<<< refs/remotes/origin/evento_carro
-    for (int i = 0; i < 9; ++i)
-=======
-    for (int i = 0; i < 15; ++i) // uma por LoadTextureImage() em main()
->>>>>>> local
+    for (int i = 0; i < NUM_TEXTURAS_CASA; ++i) // uma por LoadTextureImage() em main()
     {
         char nome[32];
         snprintf(nome, sizeof(nome), "TextureImage%d", i);
         glUniform1i(glGetUniformLocation(g_GpuProgramID, nome), i);
     }
-    // O texture array da corrida é carregado logo depois delas (unidade 15)
-    glUniform1i(glGetUniformLocation(g_GpuProgramID, "TexturasCorrida"), 15);
+    // O texture array da corrida é carregado logo depois delas
+    glUniform1i(glGetUniformLocation(g_GpuProgramID, "TexturasCorrida"), NUM_TEXTURAS_CASA);
     glUseProgram(0);
 }
 
