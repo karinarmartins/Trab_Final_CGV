@@ -23,8 +23,6 @@
 std::vector<Movel> g_Moveis;
 int  g_MovelDestacado = -1;
 bool g_DestaqueValido = true;
-bool g_LampadaLigada  = true;
-bool g_TVLigada       = false;
 
 // Peças fixas da casa e do jardim (pisos, paredes, calçada, gramado). Montadas
 // uma vez em Cena_Inicializar() e usadas tanto para desenhar quanto para colisão.
@@ -55,11 +53,17 @@ struct Porta
     float     sentido;      // +1 ou -1: para que lado abre
     int       eixo_parede;  // 0 = parede no plano x = const, 2 = plano z = const
     float     angulo;       // 0 = fechada, ~pi/2 = aberta
+    float     angulo_max;   // até onde a folha abre sem bater em um móvel
 };
 static std::vector<Porta> g_Portas;
 
 static const float LARGURA_PORTA = 1.0f;
 static const float ALTURA_PORTA  = 2.08f;
+static const float PI_PORTA      = 3.14159265f;
+static const float ANGULO_ABERTA = PI_PORTA * 0.48f; // porta totalmente aberta
+// Ângulo mínimo para o personagem passar: a folha aberta a um ângulo a ocupa
+// cos(a) * LARGURA_PORTA do vão; sobram ~0.55 m livres a partir de ~63 graus.
+static const float ANGULO_PASSAGEM = 1.1f;
 
 // Limites internos da casa (móveis precisam ficar aqui dentro)
 static const AABB AREA_INTERNA = { glm::vec3(-6.0f, -1.0f, -4.0f), glm::vec3(6.0f, 10.0f, 4.0f) };
@@ -194,9 +198,9 @@ static void ConstruirCasa()
 
     // Portas (a dobradiça fica em um dos lados do vão)
     g_Portas.clear();
-    g_Portas.push_back({ glm::vec3(-3.0f, 0.0f,  4.1f),  0.0f,      +1.0f, 2, 0.0f }); // entrada: abre para dentro
-    g_Portas.push_back({ glm::vec3( 1.0f, 0.0f, -2.6f), -PI / 2.0f, +1.0f, 0, 0.0f }); // quarto
-    g_Portas.push_back({ glm::vec3( 1.0f, 0.0f,  3.0f),  PI / 2.0f, -1.0f, 0, 0.0f }); // banheiro
+    g_Portas.push_back({ glm::vec3(-3.0f, 0.0f,  4.1f),  0.0f,      +1.0f, 2, 0.0f, ANGULO_ABERTA }); // entrada: abre para dentro
+    g_Portas.push_back({ glm::vec3( 1.0f, 0.0f, -2.6f), -PI / 2.0f, +1.0f, 0, 0.0f, ANGULO_ABERTA }); // quarto
+    g_Portas.push_back({ glm::vec3( 1.0f, 0.0f,  3.0f),  PI / 2.0f, -1.0f, 0, 0.0f, ANGULO_ABERTA }); // banheiro
 }
 
 static void ConstruirJardim()
@@ -493,7 +497,7 @@ static void DesenharMovel(const Movel& m, bool destacado)
     for (const ModeloDoMovel& md : g_Modelos[m.tipo])
         for (const ParteModelo& p : md.partes)
         {
-            bool cupula_apagada = (p.material == MAT_LAMPADA && !g_LampadaLigada && !destacado);
+            bool cupula_apagada = (p.material == MAT_LAMPADA && m.desligado && !destacado);
             if (cupula_apagada)
                 glUniform4f(g_highlight_uniform, 0.25f, 0.22f, 0.18f, 0.7f);
             Cena_DesenharObjeto(p.objeto.c_str(), M * md.deslocamento, p.material);
@@ -505,6 +509,7 @@ static void DesenharMovel(const Movel& m, bool destacado)
     // ligada mostra uma imagem animada, veja MAT_TELA no shader)
     if (m.tipo == TELEVISAO)
     {
+        glUniform1i(g_tv_on_uniform, m.tv_ligada ? 1 : 0);
         // A tela do modelo fica 1 cm atrás da moldura: a placa vai da tela
         // até um pouco à frente da moldura, cobrindo só a área da tela
         const AABB& c = g_CaixaTela;
@@ -514,12 +519,124 @@ static void DesenharMovel(const Movel& m, bool destacado)
 }
 
 // ---------------------------------------------------------------------------
+// Física das portas: a folha gira em torno da dobradiça e para ao encostar
+// em um móvel.
+
+static glm::vec3 DirecaoFolha(const Porta& p, float angulo)
+{
+    float a = p.rotacao_base + p.sentido * angulo; // mesma rotação do desenho
+    return glm::vec3(std::cos(a), 0.0f, -std::sin(a));
+}
+
+// true se a folha da porta, aberta no ângulo dado, encosta na caixa "c".
+// Teste no plano XZ: pontos ao longo da folha (e dos dois lados dela, pela
+// espessura) contra a caixa do móvel.
+static bool FolhaColideCaixa(const Porta& p, float angulo, const AABB& c)
+{
+    glm::vec3 dir = DirecaoFolha(p, angulo);
+    glm::vec3 normal(-dir.z, 0.0f, dir.x);
+    for (float t = 0.05f; t <= LARGURA_PORTA + 1e-3f; t += 0.05f)
+        for (int lado = -1; lado <= 1; ++lado)
+        {
+            glm::vec3 q = p.dobradica + dir * t + normal * (0.03f * lado);
+            if (Intersecao_PontoXZ_AABB(q.x, q.z, c))
+                return true;
+        }
+    return false;
+}
+
+// Maior ângulo (de 0 até ANGULO_ABERTA) que a folha alcança sem encostar em
+// nenhum móvel (ou só no móvel "so_este", se >= 0)
+static float AnguloMaximo(const Porta& p, int so_este)
+{
+    // Só interessam os móveis ao alcance da folha
+    std::vector<AABB> perto;
+    for (size_t i = 0; i < g_Moveis.size(); ++i)
+    {
+        const Movel& m = g_Moveis[i];
+        if ((so_este >= 0 && (int)i != so_este) || Cena_EhEnfeite(m.tipo) || m.tipo == CARRO)
+            continue;
+        AABB c = Cena_AABBDoMovel(m);
+        glm::vec3 q = glm::clamp(p.dobradica, c.min, c.max);
+        if (glm::length(glm::vec2(q.x - p.dobradica.x, q.z - p.dobradica.z)) < LARGURA_PORTA + 0.05f)
+            perto.push_back(c);
+    }
+    if (perto.empty())
+        return ANGULO_ABERTA;
+
+    const float passo = PI_PORTA / 180.0f; // 1 grau
+    for (float a = 0.0f; a <= ANGULO_ABERTA; a += passo)
+        for (const AABB& c : perto)
+            if (FolhaColideCaixa(p, a, c))
+                return std::max(0.0f, a - passo);
+    return ANGULO_ABERTA;
+}
+
+void Cena_AtualizarPortas()
+{
+    for (Porta& p : g_Portas)
+    {
+        p.angulo_max = AnguloMaximo(p, -1);
+        p.angulo = std::min(p.angulo, p.angulo_max);
+    }
+}
+
+int   Cena_NumPortas()                 { return (int)g_Portas.size(); }
+float Cena_AnguloPorta(int i)          { return g_Portas[i].angulo; }
+float Cena_AnguloMaximoPorta(int i)    { return g_Portas[i].angulo_max; }
+bool  Cena_PortaTravada(int i)         { return g_Portas[i].angulo_max < ANGULO_PASSAGEM; }
+
+// Vão da porta (fechada), com a espessura da parede. Quando a porta está
+// travada, essa caixa é um obstáculo como as paredes.
+static AABB VaoDaPorta(const Porta& p, float profundidade)
+{
+    glm::vec3 centro = p.dobradica + DirecaoFolha(p, 0.0f) * (LARGURA_PORTA / 2.0f);
+    glm::vec3 meio(LARGURA_PORTA / 2.0f, 0.0f, LARGURA_PORTA / 2.0f);
+    meio[p.eixo_parede] = profundidade;
+    return { centro - meio, centro + meio + glm::vec3(0.0f, ALTURA_PORTA, 0.0f) };
+}
+
+bool Cena_MovelBloqueiaPorta(int indice)
+{
+    const Movel& m = g_Moveis[indice];
+    if (Cena_EhEnfeite(m.tipo) || m.tipo == CARRO)
+        return false;
+    AABB a = Cena_AABBDoMovel(m);
+    for (const Porta& p : g_Portas)
+    {
+        // Na passagem (dos dois lados do vão) ou no caminho da folha
+        if (Intersecao_AABB_AABB(a, VaoDaPorta(p, 0.6f)))
+            return true;
+        if (AnguloMaximo(p, indice) < ANGULO_PASSAGEM)
+            return true;
+    }
+    return false;
+}
+
+void Cena_AjustarEnfeites()
+{
+    for (size_t i = 0; i < g_Moveis.size(); ++i)
+        if (Cena_EhEnfeite(g_Moveis[i].tipo))
+            g_Moveis[i].posicao.y = Cena_AlturaApoio(g_Moveis[i].posicao.x, g_Moveis[i].posicao.z, (int)i);
+}
+
+int Cena_Comodo(glm::vec3 p)
+{
+    if (p.x < -6.0f || p.x > 6.0f || p.z < -4.0f || p.z > 4.0f)
+        return 0; // fora (inclui a face externa das paredes)
+    if (p.x < 1.0f)
+        return 1; // sala + cozinha
+    return (p.z < 1.0f) ? 2 : 3; // quarto ou banheiro
+}
+
+// ---------------------------------------------------------------------------
 
 void Cena_Inicializar()
 {
     ConstruirCasa();
     ConstruirJardim();
     PrepararModelos();
+    g_TempoCena = 0.0f;
 
     g_Moveis.clear();
 
@@ -554,6 +671,8 @@ void Cena_Inicializar()
     // A porta do motorista (lado +x do modelo) fica virada para a casa.
     g_Moveis.push_back({CARRO, glm::vec3(-6.5f, 0.0f, 13.1f), PI / 2.0f});
 
+    Cena_AtualizarPortas();
+
     // Aviso (no terminal) se algum móvel começar em posição inválida (o
     // carro fica fora da casa de propósito)
     for (size_t i = 0; i < g_Moveis.size(); ++i)
@@ -568,6 +687,7 @@ void Cena_Inicializar()
 void Cena_Atualizar(float dt, glm::vec3 posicao_personagem)
 {
     g_TempoCena += dt;
+    Cena_AtualizarPortas();
 
     for (Porta& p : g_Portas)
     {
@@ -577,21 +697,24 @@ void Cena_Atualizar(float dt, glm::vec3 posicao_personagem)
         glm::vec3 d = posicao_personagem - centro;
         d.y = 0.0f;
 
-        // Abre se o personagem está perto; a velocidade depende de dt
-        float alvo = (glm::length(d) < 1.4f) ? PI * 0.48f : 0.0f;
+        // Abre se o personagem está perto; a velocidade depende de dt. A
+        // folha não passa do ponto em que encosta em um móvel.
+        float alvo = (glm::length(d) < 1.4f) ? p.angulo_max : 0.0f;
         p.angulo += (alvo - p.angulo) * std::min(1.0f, 4.0f * dt);
+        p.angulo = std::min(p.angulo, p.angulo_max);
     }
 }
 
-glm::vec3 Cena_PosicaoLampada()
+std::vector<glm::vec3> Cena_LuzesLampadas()
 {
+    std::vector<glm::vec3> luzes;
     for (const Movel& m : g_Moveis)
-        if (m.tipo == LUMINARIA)
+        if (m.tipo == LUMINARIA && !m.desligado && (int)luzes.size() < MAX_LAMPADAS)
         {
             glm::vec4 p = MatrizDoMovel(m) * glm::vec4(0.0f, g_AlturaLampada, 0.0f, 1.0f);
-            return glm::vec3(p.x, p.y, p.z);
+            luzes.push_back(glm::vec3(p.x, p.y, p.z));
         }
-    return glm::vec3(0.0f, -100.0f, 0.0f); // sem luminária: luz longe da casa
+    return luzes;
 }
 
 // ---------------------------------------------------------------------------
@@ -649,22 +772,26 @@ static void EnviarIluminacao()
 
     glm::vec3 ambiente = glm::mix(glm::vec3(0.06f, 0.07f, 0.12f), glm::vec3(0.22f, 0.24f, 0.28f), Suave(-0.15f, 0.3f, e));
 
-    // A lâmpada brilha mais à noite (quando faz mais diferença)
-    glm::vec3 lampada(0.0f);
-    if (g_LampadaLigada)
-        lampada = glm::vec3(1.0f, 0.75f, 0.45f) * (e > 0.0f ? 1.0f : 2.2f);
+    // As lâmpadas brilham mais à noite (quando faz mais diferença). Todas
+    // têm a mesma cor; cada luminária acesa é uma luz pontual.
+    glm::vec3 lampada = glm::vec3(1.0f, 0.75f, 0.45f) * (e > 0.0f ? 1.0f : 2.2f);
 
-    glm::vec3 pos_lampada = Cena_PosicaoLampada();
+    std::vector<glm::vec3> luzes = Cena_LuzesLampadas();
+    glm::vec4 posicoes[MAX_LAMPADAS];
+    for (size_t i = 0; i < luzes.size(); ++i)
+        posicoes[i] = glm::vec4(luzes[i], 1.0f);
 
     glUniform4f(g_sun_direction_uniform, direcao.x, direcao.y, direcao.z, 0.0f);
     glUniform3f(g_sun_color_uniform, cor.x, cor.y, cor.z);
     glUniform3f(g_ambient_color_uniform, ambiente.x, ambiente.y, ambiente.z);
-    glUniform4f(g_lamp_position_uniform, pos_lampada.x, pos_lampada.y, pos_lampada.z, 1.0f);
+    glUniform1i(g_lamp_count_uniform, (GLint)luzes.size());
+    if (!luzes.empty())
+        glUniform4fv(g_lamp_position_uniform, (GLsizei)luzes.size(), glm::value_ptr(posicoes[0]));
     glUniform3f(g_lamp_color_uniform, lampada.x, lampada.y, lampada.z);
     glUniform1f(g_time_uniform, g_TempoCena);
     glm::vec3 ceu = Cena_CorCeu();
     glUniform3f(g_fog_color_uniform, ceu.r, ceu.g, ceu.b);
-    glUniform1i(g_tv_on_uniform, g_TVLigada ? 1 : 0);
+    glUniform1i(g_tv_on_uniform, 0); // cada TV envia o seu estado (DesenharMovel)
 }
 
 void Cena_Desenhar()
@@ -785,6 +912,10 @@ bool Cena_EsferaColide(glm::vec3 centro, float raio, int ignorar)
         if (p.solida && Intersecao_Esfera_AABB(centro, raio, p.caixa))
             return true;
 
+    for (int i = 0; i < (int)g_Portas.size(); ++i)
+        if (Cena_PortaTravada(i) && Intersecao_Esfera_AABB(centro, raio, VaoDaPorta(g_Portas[i], 0.1f)))
+            return true;
+
     for (const Planta& p : g_Plantas)
     {
         AABB base = { p.posicao - glm::vec3(p.raio_colisao, 0.0f, p.raio_colisao),
@@ -806,13 +937,24 @@ bool Cena_EsferaColide(glm::vec3 centro, float raio, int ignorar)
 bool Cena_PosicaoValida(int indice)
 {
     const Movel& m = g_Moveis[indice];
-    if (Cena_EhEnfeite(m.tipo))
-        return true; // enfeites ficam apoiados em cima de outros móveis
 
     // Encolhemos um pouco a caixa, para que encostar em algo seja permitido.
     AABB a = Cena_AABBDoMovel(m);
     a.min += glm::vec3(0.01f);
     a.max -= glm::vec3(0.01f);
+
+    // Enfeites ficam apoiados em cima de outros móveis (ou no chão): só
+    // precisam estar dentro da casa e fora das paredes
+    if (Cena_EhEnfeite(m.tipo))
+    {
+        if (a.min.x < AREA_INTERNA.min.x || a.max.x > AREA_INTERNA.max.x ||
+            a.min.z < AREA_INTERNA.min.z || a.max.z > AREA_INTERNA.max.z)
+            return false;
+        for (const PecaCasa& p : g_PecasCasa)
+            if (p.solida && Intersecao_AABB_AABB(a, p.caixa))
+                return false;
+        return true;
+    }
 
     // Precisa estar dentro da casa
     if (a.min.x < AREA_INTERNA.min.x || a.max.x > AREA_INTERNA.max.x ||
@@ -823,12 +965,34 @@ bool Cena_PosicaoValida(int indice)
         if (p.solida && Intersecao_AABB_AABB(a, p.caixa))
             return false;
 
+    // O vão da porta em si (entre os batentes) não pode ser ocupado. Na
+    // frente da porta pode: a porta então não abre (veja AnguloMaximo).
+    for (const Porta& p : g_Portas)
+        if (Intersecao_AABB_AABB(a, VaoDaPorta(p, 0.1f)))
+            return false;
+
     for (size_t i = 0; i < g_Moveis.size(); ++i)
     {
         if ((int)i == indice || Cena_EhEnfeite(g_Moveis[i].tipo))
             continue;
         if (Intersecao_AABB_AABB(a, Cena_AABBDoMovel(g_Moveis[i])))
             return false;
+    }
+
+    // Móveis usados pelo personagem: o ponto onde ele fica para usar o
+    // móvel precisa estar dentro da casa e longe das paredes. Senão (ex:
+    // geladeira virada para a parede) o personagem teria que usá-lo através
+    // da parede, ou de fora da casa.
+    if (m.tipo != MESA && m.tipo != CARRO)
+    {
+        glm::vec3 p = Cena_InfoInteracao(indice).aproximacao;
+        const float raio = 0.2f; // um pouco menor que o do personagem (0.25)
+        if (p.x - raio < AREA_INTERNA.min.x || p.x + raio > AREA_INTERNA.max.x ||
+            p.z - raio < AREA_INTERNA.min.z || p.z + raio > AREA_INTERNA.max.z)
+            return false;
+        for (const PecaCasa& pc : g_PecasCasa)
+            if (pc.solida && Intersecao_Esfera_AABB(glm::vec3(p.x, 0.5f, p.z), raio, pc.caixa))
+                return false;
     }
     return true;
 }
@@ -876,6 +1040,9 @@ float Cena_DistanciaAteParede(const Raio& r, float max_dist)
     float t;
     for (const PecaCasa& p : g_PecasCasa)
         if (p.solida && Intersecao_Raio_AABB(r, p.caixa, t) && t < melhor)
+            melhor = t;
+    for (int i = 0; i < (int)g_Portas.size(); ++i)
+        if (Cena_PortaTravada(i) && Intersecao_Raio_AABB(r, VaoDaPorta(g_Portas[i], 0.1f), t) && t < melhor)
             melhor = t;
     return melhor;
 }

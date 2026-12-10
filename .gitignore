@@ -7,3 +7,4 @@ tools/__pycache__/
 src/teste.exe
 src/teste.cpp
 tools/__pycache__/
+tests/test_bugs

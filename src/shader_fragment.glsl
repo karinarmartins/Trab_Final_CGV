@@ -70,8 +70,24 @@ uniform vec4 bbox_max;
 uniform vec4 sun_direction; // sentido do ponto para o sol (luz direcional)
 uniform vec3 sun_color;
 uniform vec3 ambient_color;
-uniform vec4 lamp_position; // posição da lâmpada (luz pontual)
-uniform vec3 lamp_color;    // preto = lâmpada apagada
+#define MAX_LAMPADAS 8       // mesmo valor de cena.h
+uniform vec4 lamp_position[MAX_LAMPADAS]; // posição de cada luminária acesa (luz pontual)
+uniform int  lamp_count;                  // quantas posições acima são válidas
+uniform vec3 lamp_color;
+
+// Cômodo de um ponto (mesma função Cena_Comodo de cena.cpp): 0 = fora da
+// casa, 1 = sala/cozinha, 2 = quarto, 3 = banheiro. As paredes bloqueiam a
+// luz das lâmpadas: cada lâmpada só ilumina os pontos do cômodo dela. As
+// faces das paredes ficam do lado certo (ex: a face x = 0.94 da parede
+// interna pertence à sala e a face x = 1.06, ao quarto).
+int Comodo(vec4 p)
+{
+    if (p.x < -6.0 || p.x > 6.0 || p.z < -4.0 || p.z > 4.0)
+        return 0;
+    if (p.x < 1.0)
+        return 1;
+    return (p.z < 1.0) ? 2 : 3;
+}
 
 // Névoa: objetos distantes se misturam com a cor do céu
 uniform vec3 fog_color;
@@ -383,28 +399,41 @@ void main()
         if (dupla_face)
             difuso_sol = 0.45 + 0.55 * difuso_sol;
 
-        // Lâmpada (luz pontual com atenuação pela distância)
-        vec4  dl  = lamp_position - p;
-        float d   = length(dl);
-        float att = 1.0 / (1.0 + 0.7 * d * d);
-        vec4  ll  = dl / d;
-        float difuso_lamp = max(0.0, dot(n, ll));
+        // Lâmpadas (luzes pontuais com atenuação pela distância): soma a
+        // contribuição difusa e especular de cada luminária acesa
+        vec3 difuso_lamps = vec3(0.0);
+        vec3 esp_lamps    = vec3(0.0);
+        int comodo = Comodo(p);
+        for (int i = 0; i < lamp_count; ++i)
+        {
+            if (Comodo(lamp_position[i]) != comodo)
+                continue; // parede no meio: a luz não chega
+            vec4  dl  = lamp_position[i] - p;
+            float d   = length(dl);
+            float att = 1.0 / (1.0 + 0.7 * d * d);
+            vec4  ll  = dl / d;
+            float difuso_lamp = max(0.0, dot(n, ll));
+            difuso_lamps += lamp_color * att * difuso_lamp;
+            if (modelo == 1 && difuso_lamp > 0.0)
+            {
+                vec4 hl = normalize(ll + v);
+                esp_lamps += lamp_color * att * pow(max(0.0, dot(n, hl)), q);
+            }
+        }
 
         // Luz ambiente "hemisférica": superfícies viradas para cima recebem
         // mais luz do céu do que as viradas para baixo
         vec3 ambiente = ambient_color * (0.8 + 0.2 * n.y);
 
         // Termo difuso de Lambert + termo ambiente
-        cor = Kd * (ambiente + sun_color * difuso_sol + lamp_color * att * difuso_lamp);
+        cor = Kd * (ambiente + sun_color * difuso_sol + difuso_lamps);
 
         if (modelo == 1)
         {
             // Blinn-Phong: soma o termo especular (vetor "half-way" h)
             vec4 hs = normalize(ls + v);
-            vec4 hl = normalize(ll + v);
-            float esp_sol  = (difuso_sol  > 0.0) ? pow(max(0.0, dot(n, hs)), q) : 0.0;
-            float esp_lamp = (difuso_lamp > 0.0) ? pow(max(0.0, dot(n, hl)), q) : 0.0;
-            cor += Ks * (sun_color * esp_sol + lamp_color * att * esp_lamp);
+            float esp_sol = (difuso_sol > 0.0) ? pow(max(0.0, dot(n, hs)), q) : 0.0;
+            cor += Ks * (sun_color * esp_sol + esp_lamps);
         }
 
         cor += emissao;

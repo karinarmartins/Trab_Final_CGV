@@ -68,7 +68,8 @@ void Personagem_DefinirDestino(glm::vec3 destino);
 
 // Ações disponíveis para um móvel (pode ser vazia) e o texto de cada uma.
 std::vector<Acao> Personagem_AcoesDoMovel(int movel);
-std::string       Personagem_NomeAcao(Acao acao);
+// O texto de ligar/desligar depende do estado do móvel, se "movel" >= 0.
+std::string       Personagem_NomeAcao(Acao acao, int movel = -1);
 
 // Manda o personagem andar até o móvel e executar a ação.
 void Personagem_IniciarAcao(Acao acao, int movel);
@@ -76,6 +77,10 @@ void Personagem_IniciarAcao(Acao acao, int movel);
 // Avisa que o móvel de índice "indice" foi retirado de g_Moveis (vendido):
 // se o personagem estava usando ou indo usar esse móvel, ele para.
 void Personagem_MovelRemovido(int indice);
+
+// Avisa que o móvel de índice "indice" foi pego no modo decoração: se o
+// personagem estava usando ou indo usar esse móvel, ele para e fica em pé.
+void Personagem_MovelMovido(int indice);
 
 // Texto da atividade atual ("Dormindo", "Comendo"...) ou "" se nenhuma.
 std::string Personagem_Atividade();
