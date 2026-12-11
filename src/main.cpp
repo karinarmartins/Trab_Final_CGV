@@ -239,6 +239,10 @@ GLint g_tv_on_uniform;
 GLint g_fog_color_uniform;
 GLint g_base_color_uniform;
 GLint g_fog_uniform;
+GLint g_farol_count_uniform;
+GLint g_farol_pos_uniform;
+GLint g_farol_dir_uniform;
+GLint g_farol_color_uniform;
 
 // Nome, no shader principal, da textura de cada unidade (0, 1, 2...), na
 // ordem em que são carregadas em main(). Os nomes "TextureImage<n>" são os
@@ -574,9 +578,23 @@ int main(int argc, char* argv[])
 
         if (corrida)
         {
-            // Evento bônus: estrada, obstáculos, moedas, carro e placar
-            // (sem sombras: a pista tem iluminação própria)
-            Sombras_Usar(false);
+            // Evento bônus: estrada, obstáculos, moedas, carro e placar. As
+            // sombras seguem o sol (ou a lua) do cenário da corrida.
+            if (g_SombrasLigadas)
+            {
+                Sombras_Preparar(Corrida_FocoSombra(), 32.0f, Corrida_DirecaoLuz());
+                Sombras_ComecarPasso();
+                Cena_DefinirPassoSombra(true);
+                Corrida_Desenhar();
+                Cena_DefinirPassoSombra(false);
+
+                int largura_fb, altura_fb;
+                glfwGetFramebufferSize(window, &largura_fb, &altura_fb);
+                Sombras_TerminarPasso(largura_fb, altura_fb);
+                glUniformMatrix4fv(g_view_uniform       , 1 , GL_FALSE , glm::value_ptr(view));
+                glUniformMatrix4fv(g_projection_uniform , 1 , GL_FALSE , glm::value_ptr(projection));
+            }
+            Sombras_Usar(true);
             Corrida_Desenhar();
             Corrida_DesenharHUD(window);
         }
@@ -930,6 +948,10 @@ void LoadShadersFromFiles()
     g_fog_color_uniform      = glGetUniformLocation(g_GpuProgramID, "fog_color");
     g_base_color_uniform     = glGetUniformLocation(g_GpuProgramID, "base_color");
     g_fog_uniform            = glGetUniformLocation(g_GpuProgramID, "fog");
+    g_farol_count_uniform    = glGetUniformLocation(g_GpuProgramID, "farol_count");
+    g_farol_pos_uniform      = glGetUniformLocation(g_GpuProgramID, "farol_pos");
+    g_farol_dir_uniform      = glGetUniformLocation(g_GpuProgramID, "farol_dir");
+    g_farol_color_uniform    = glGetUniformLocation(g_GpuProgramID, "farol_color");
 
     // Variáveis em "shader_fragment.glsl" para acesso das imagens de textura
     glUseProgram(g_GpuProgramID);

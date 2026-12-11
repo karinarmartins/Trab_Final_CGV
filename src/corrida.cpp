@@ -57,7 +57,10 @@ struct Obstaculo
 {
     TipoObstaculo tipo;
     glm::vec3     pos;
-    float         vel_z;    // carros lentos andam no sentido -z
+    float         vel_z;    // carros lentos: velocidade "de cruzeiro" (sentido -z)
+    float         vel_atual; // carros lentos: velocidade agora (freiam atrás de outros)
+    float         x_alvo;   // carros lentos: centro da faixa para onde estão indo
+    float         giro;     // carros lentos: ângulo das rodas
     float         fase;     // carros: 1 = parado (lanternas de freio acesas)
     glm::vec3     cor;      // carros
     // Física depois da batida (corpo rígido simplificado). Enquanto
@@ -239,7 +242,7 @@ static float Suave(float t)
 // ---------------------------------------------------------------------------
 // Carro (modelo hierárquico): carroceria -> rodas (esterçam e giram) -> calotas
 
-void Corrida_DesenharCarro(const glm::mat4& M, glm::vec3 cor, float giro_rodas, float volante, bool freio)
+void Corrida_DesenharCarro(const glm::mat4& M, glm::vec3 cor, float giro_rodas, float volante, bool freio, int seta)
 {
     // Carroceria
     Cor(cor);
@@ -269,6 +272,15 @@ void Corrida_DesenharCarro(const glm::mat4& M, glm::vec3 cor, float giro_rodas, 
     Brilho(freio ? glm::vec3(1.0f, 0.12f, 0.08f) : glm::vec3(0.50f, 0.04f, 0.04f));
     Caixa(M, MAT_UI, glm::vec3( 0.55f, 0.62f, -2.03f), glm::vec3( 0.86f, 0.76f, -2.00f));
     Caixa(M, MAT_UI, glm::vec3(-0.86f, 0.62f, -2.03f), glm::vec3(-0.55f, 0.76f, -2.00f));
+    // Setas (pisca-pisca âmbar nos cantos de trás e da frente), piscando
+    // 1.5 vezes por segundo
+    if (seta != 0 && std::fmod(g_TempoTotal, 0.66f) < 0.33f)
+    {
+        Brilho(glm::vec3(1.0f, 0.62f, 0.05f));
+        float x0 = seta * 0.78f, x1 = seta * 0.92f;
+        Caixa(M, MAT_UI, glm::vec3(std::min(x0, x1), 0.78f, -2.04f), glm::vec3(std::max(x0, x1), 0.86f, -1.98f));
+        Caixa(M, MAT_UI, glm::vec3(std::min(x0, x1), 0.60f,  1.98f), glm::vec3(std::max(x0, x1), 0.68f,  2.04f));
+    }
     SemBrilho();
 
     // Rodas: cada uma é posicionada relativa à carroceria; as dianteiras
@@ -375,7 +387,7 @@ static AABB CaixaMundo(const Obstaculo& o)
 // Velocidade atual do obstáculo (parado, andando ou voando)
 static glm::vec3 Velocidade(const Obstaculo& o)
 {
-    return o.atingido ? o.vel : glm::vec3(0.0f, 0.0f, -o.vel_z);
+    return o.atingido ? o.vel : glm::vec3(0.0f, 0.0f, -o.vel_atual);
 }
 
 // Normal de separação entre duas caixas que se sobrepõem: o eixo de menor
@@ -425,6 +437,9 @@ static void AdicionarObstaculo(TipoObstaculo tipo, float x, float z)
     o.tipo     = tipo;
     o.pos      = glm::vec3(x, 0.0f, z);
     o.vel_z    = 0.0f;
+    o.vel_atual = 0.0f;
+    o.x_alvo   = x;
+    o.giro     = 0.0f;
     o.fase     = 0.0f;
     o.cor      = glm::vec3(1.0f);
     o.atingido = false;
@@ -443,6 +458,7 @@ static void AdicionarObstaculo(TipoObstaculo tipo, float x, float z)
         };
         o.cor   = cores[AleatorioInt(6)];
         o.vel_z = 6.0f + 4.0f * Aleatorio();
+        o.vel_atual = o.vel_z;
     }
     g_Obstaculos.push_back(o);
 }
@@ -467,6 +483,41 @@ static void FileiraMoedas(int faixa, float z, int n)
         g_ListaMoedas.push_back({ glm::vec3(XFaixa(faixa), 0.9f, z - 3.0f * i), false, 0.0f });
 }
 
+// --- Faixas reservadas pelos carros lentos ------------------------------------
+// Um carro lento continua andando depois de gerado. Para ele nunca dar de
+// cara com obstáculos gerados depois (mais à frente), ele "reserva" o trecho
+// da faixa que vai percorrer até o jogador passar por ele. As linhas novas
+// não põem obstáculos em trecho reservado.
+struct Reserva
+{
+    int   faixa;
+    float z_tras, z_frente; // z_frente < z_tras (a pista vai para -z)
+};
+static std::vector<Reserva> g_Reservas;
+
+static bool FaixaReservada(int faixa, float z)
+{
+    for (const Reserva& r : g_Reservas)
+        if (r.faixa == faixa && z <= r.z_tras + 4.0f && z >= r.z_frente - 4.0f)
+            return true;
+    return false;
+}
+
+static void AdicionarCarroLento(int faixa, float z, float fator_velocidade)
+{
+    AdicionarObstaculo(OBS_CARRO, XFaixa(faixa), z);
+    Obstaculo& o = g_Obstaculos.back();
+    o.vel_z    *= fator_velocidade;
+    o.vel_atual = o.vel_z;
+
+    // Quanto tempo até o jogador alcançar o carro (contando com a menor
+    // velocidade de cruzeiro do jogador, 17 m/s, e o carro sumindo 25 m atrás
+    // da câmera), e quanto o carro anda nesse tempo
+    float distancia = std::max(0.0f, g_PosCarro.z - z) + 30.0f;
+    float tempo = distancia / std::max(2.0f, 17.0f - o.vel_z) + 2.0f;
+    g_Reservas.push_back({ faixa, z + 6.0f, z - o.vel_z * tempo - 10.0f });
+}
+
 // Dificuldade de 0 a 1, cresce com a distância percorrida
 static float Dificuldade(float z)
 {
@@ -474,26 +525,45 @@ static float Dificuldade(float z)
 }
 
 // Gera uma "linha" de desafios na posição z. Sempre sobra pelo menos uma
-// faixa livre.
+// faixa livre, e nada é posto no caminho de um carro lento (faixa reservada).
 static void GerarLinha(float z)
 {
     float dif = Dificuldade(z);
 
+    bool reservada[3];
+    for (int f = 0; f < 3; ++f)
+        reservada[f] = FaixaReservada(f, z);
+
+    // Faixa sorteada entre as não reservadas (-1 se as três estão)
+    auto sorteia_livre = [&]() {
+        int opcoes[3], n = 0;
+        for (int f = 0; f < 3; ++f)
+            if (!reservada[f])
+                opcoes[n++] = f;
+        return (n > 0) ? opcoes[AleatorioInt(n)] : -1;
+    };
+    // Faixa que o jogador sempre terá para passar: de preferência uma sem
+    // carro lento (senão ele ficaria preso atrás dele)
+    auto escolhe_passagem = [&]() {
+        int f = sorteia_livre();
+        return (f >= 0) ? f : AleatorioInt(3);
+    };
+
     // Hora do rush: carros lentos em duas faixas; a terceira fica livre
     if (V().trafego > 0.0f && Aleatorio() < V().trafego)
     {
-        int livre = AleatorioInt(3);
+        int livre = escolhe_passagem();
         for (int f = 0; f < 3; ++f)
-            if (f != livre)
-            {
-                AdicionarObstaculo(OBS_CARRO, XFaixa(f), z - 5.0f * Aleatorio());
-                g_Obstaculos.back().vel_z *= 0.55f; // engarrafado: bem mais devagar
-            }
+            if (f != livre && !reservada[f])
+                AdicionarCarroLento(f, z - 5.0f * Aleatorio(), 0.55f); // engarrafado: bem mais devagar
         FileiraMoedas(livre, z, 5);
         return;
     }
 
-    int   r   = AleatorioInt(100);
+    int r = AleatorioInt(100);
+    int f = sorteia_livre();
+    if (f < 0)
+        r = 0; // as três faixas têm carro passando: só moedas
 
     if (r < 20)
     {
@@ -503,24 +573,23 @@ static void GerarLinha(float z)
     else if (r < 48)
     {
         // Uma faixa bloqueada; moedas em outra
-        int f = AleatorioInt(3);
         BloquearFaixa(f, z);
         FileiraMoedas((f + 1 + AleatorioInt(2)) % 3, z, 4);
     }
     else if (r < 60 + (int)(15 * dif))
     {
-        // Duas faixas bloqueadas: as moedas ficam na faixa livre
-        int livre = AleatorioInt(3);
-        for (int f = 0; f < 3; ++f)
-            if (f != livre)
-                BloquearFaixa(f, z);
+        // Duas faixas bloqueadas (menos as reservadas): as moedas ficam na
+        // faixa livre
+        int livre = escolhe_passagem();
+        for (int k = 0; k < 3; ++k)
+            if (k != livre && !reservada[k])
+                BloquearFaixa(k, z);
         FileiraMoedas(livre, z + 6.0f, 3);
     }
     else
     {
         // Carro lento em uma faixa
-        int f = AleatorioInt(3);
-        AdicionarObstaculo(OBS_CARRO, XFaixa(f), z);
+        AdicionarCarroLento(f, z, 1.0f);
         FileiraMoedas((f + 1 + AleatorioInt(2)) % 3, z, 5);
     }
 }
@@ -556,6 +625,7 @@ static void PrepararPista()
 {
     g_Obstaculos.clear();
     g_ListaMoedas.clear();
+    g_Reservas.clear();
     FileiraMoedas(1, -25.0f, 5);
     g_ProximaLinha = -70.0f;
 }
@@ -1072,6 +1142,105 @@ static void PassoFisica(float h)
         ResolverContatos();
 }
 
+// true se a faixa "faixa" está livre para o carro i entrar nela: nada no
+// trecho ao lado e à frente dele, e o jogador não vem vindo por ela (senão
+// o carro "fecharia" o jogador)
+static bool PodeEntrarNaFaixa(size_t i, int faixa)
+{
+    if (faixa < 0 || faixa > 2)
+        return false;
+    const Obstaculo& o = g_Obstaculos[i];
+    float x = XFaixa(faixa);
+    AABB trecho = { glm::vec3(x - 1.1f, 0.0f, o.pos.z - 2.0f - (8.0f + 1.5f * o.vel_atual)),
+                    glm::vec3(x + 1.1f, 3.0f, o.pos.z + 2.0f + 5.0f) };
+    for (size_t j = 0; j < g_Obstaculos.size(); ++j)
+        if (j != i && Intersecao_AABB_AABB(trecho, CaixaMundo(g_Obstaculos[j])))
+            return false;
+    // Jogador: o trecho que ele percorre (em relação ao carro) enquanto a
+    // troca de faixa acontece (~2.5 s), mais uma folga
+    float aproximacao = std::max(15.0f, (g_Vel - o.vel_atual) * 2.5f + 10.0f);
+    AABB jogador = { glm::vec3(x - 1.4f, 0.0f, o.pos.z - 4.0f), glm::vec3(x + 1.4f, 3.0f, o.pos.z + aproximacao) };
+    return !Intersecao_AABB_AABB(jogador, CaixaCarro()) && !FaixaReservada(faixa, o.pos.z - 10.0f);
+}
+
+// Carro lento (ainda não atingido): dirige como gente. Olha o que tem à
+// frente na faixa dele:
+//   - outro carro andando: acompanha a velocidade dele, mantendo distância;
+//   - algo parado (entulho, cone, carro batido): dá seta e troca de faixa,
+//     se a do lado estiver livre; se não, freia aos poucos e espera.
+// Tudo baseado em delta t, com aceleração e freada suaves.
+static void DirigirCarroLento(size_t i, float dt)
+{
+    Obstaculo& o = g_Obstaculos[i];
+    AABB eu = CaixaMundo(o);
+
+    // O que está mais perto à frente, na mesma faixa (sobrepõe em x)
+    float folga = 1e9f;
+    int   lider = -1;
+    for (size_t j = 0; j < g_Obstaculos.size(); ++j)
+    {
+        if (j == i)
+            continue;
+        AABB c = CaixaMundo(g_Obstaculos[j]);
+        if (c.max.x > eu.min.x + 0.15f && c.min.x < eu.max.x - 0.15f && c.max.z <= eu.min.z + 0.5f)
+        {
+            float d = eu.min.z - c.max.z;
+            if (d < folga) { folga = d; lider = (int)j; }
+        }
+    }
+
+    int   faixa_atual = (int)std::round(o.x_alvo / LARGURA_FAIXA) + 1;
+    bool  trocando = std::fabs(o.x_alvo - o.pos.x) > 0.05f;
+    float atencao  = 6.0f + 1.5f * o.vel_atual; // distância em que ele começa a reagir
+    float alvo     = o.vel_z;
+
+    if (lider >= 0 && folga < atencao)
+    {
+        const Obstaculo& l = g_Obstaculos[lider];
+        bool lider_anda = (l.tipo == OBS_CARRO && !l.atingido && l.vel_atual > 0.5f);
+        float vel_lider = lider_anda ? l.vel_atual : 0.0f;
+
+        // Atrás de algo parado: tenta desviar pela faixa do lado
+        if (!lider_anda && !trocando)
+        {
+            int lado = (Aleatorio() < 0.5f) ? -1 : 1;
+            if (PodeEntrarNaFaixa(i, faixa_atual + lado))
+                o.x_alvo = XFaixa(faixa_atual + lado);
+            else if (PodeEntrarNaFaixa(i, faixa_atual - lado))
+                o.x_alvo = XFaixa(faixa_atual - lado);
+            trocando = std::fabs(o.x_alvo - o.pos.x) > 0.05f;
+        }
+
+        // Velocidade que mantém uma distância segura (~2.5 m parado, mais
+        // andando). Trocando de faixa, pode chegar até 1 m do obstáculo
+        // enquanto sai de trás dele (quando não sobrepõe mais em x, ele deixa
+        // de ser o "líder" e o carro volta à velocidade normal).
+        alvo = std::min(alvo, vel_lider + 1.1f * std::max(0.0f, folga - 2.5f));
+        if (trocando)
+            alvo = std::max(alvo, std::min(o.vel_z, 1.1f * std::max(0.0f, folga - 1.0f)));
+        if (folga < 1.0f && !trocando)
+            alvo = std::min(alvo, vel_lider); // não encosta
+    }
+
+    // Acelera devagar e freia mais forte
+    float taxa = (alvo < o.vel_atual) ? 4.0f : 1.2f;
+    o.vel_atual += (alvo - o.vel_atual) * std::min(1.0f, taxa * dt);
+    o.vel_atual  = std::max(0.0f, o.vel_atual);
+    o.pos.z     -= o.vel_atual * dt;
+    o.giro      += o.vel_atual * dt / RAIO_RODA;
+
+    // Troca de faixa: anda de lado a até 2.4 m/s e gira um pouco a frente
+    // para o lado da curva
+    float dx    = o.x_alvo - o.pos.x;
+    float passo = std::max(-2.4f * dt, std::min(2.4f * dt, dx));
+    o.pos.x    += passo;
+    float vel_lateral = (dt > 0.0f) ? passo / dt : 0.0f;
+    o.rotacao = Matrix_Rotate_Y(-std::atan2(vel_lateral, std::max(o.vel_atual, 2.0f)));
+
+    // Lanternas de freio acesas quando está freando ou parado
+    o.fase = (alvo < o.vel_atual - 0.3f || o.vel_atual < 0.5f) ? 1.0f : 0.0f;
+}
+
 static void AtualizarObstaculos(float dt)
 {
     AABB carro = CaixaCarro();
@@ -1084,20 +1253,7 @@ static void AtualizarObstaculos(float dt)
             continue; // simulado em PassoFisica()
 
         if (o.tipo == OBS_CARRO)
-        {
-            // Anda para frente, mas freia atrás de outro obstáculo (inclusive
-            // destroços caídos na pista)
-            Obstaculo prox = o;
-            prox.pos.z -= o.vel_z * dt + 1.0f; // olha 1 m à frente
-            AABB caixa = CaixaMundo(prox);
-            bool bloqueado = false;
-            for (size_t j = 0; j < g_Obstaculos.size() && !bloqueado; ++j)
-                if (j != i && Intersecao_AABB_AABB(caixa, CaixaMundo(g_Obstaculos[j])))
-                    bloqueado = true;
-            if (!bloqueado)
-                o.pos.z -= o.vel_z * dt;
-            o.fase = bloqueado ? 1.0f : 0.0f; // 1 = parado (lanternas de freio)
-        }
+            DirigirCarroLento(i, dt);
 
         // Batida (AABB x AABB): o obstáculo recebe um impulso do carro,
         // conforme as massas, e passa a ser simulado pela física. Durante a
@@ -1140,8 +1296,11 @@ static void AtualizarObstaculos(float dt)
     for (int k = 0; k < passos; ++k)
         PassoFisica(dt / passos);
 
-    // Remove o que ficou para trás da câmera ou foi parar muito longe
+    // Remove o que ficou para trás da câmera ou foi parar muito longe (e as
+    // reservas de faixa que já ficaram para trás)
     float limite = g_PosCarro.z + 25.0f;
+    g_Reservas.erase(std::remove_if(g_Reservas.begin(), g_Reservas.end(),
+        [&](const Reserva& r) { return r.z_frente > limite; }), g_Reservas.end());
     g_Obstaculos.erase(std::remove_if(g_Obstaculos.begin(), g_Obstaculos.end(),
         [&](const Obstaculo& o) { return o.pos.z > limite || std::fabs(o.pos.x) > 80.0f; }),
         g_Obstaculos.end());
@@ -1360,6 +1519,26 @@ glm::vec3 Corrida_CorCeu()
     return glm::mix(V().ceu, glm::vec3(0.85f, 0.87f, 0.95f), 0.6f * Relampago());
 }
 
+// Posição e orientação do carro do jogador: inclina na direção da curva
+static glm::mat4 MatrizCarroJogador()
+{
+    return Matrix_Translate(g_PosCarro.x, 0.0f, g_PosCarro.z)
+         * Matrix_Rotate_Y(PI - 0.035f * g_VelLateral)
+         * Matrix_Rotate_Z(-0.012f * g_VelLateral);
+}
+
+glm::vec3 Corrida_DirecaoLuz()
+{
+    return V().dir_sol;
+}
+
+glm::vec3 Corrida_FocoSombra()
+{
+    // O mapa de sombra cobre a pista logo à frente do carro (o que a câmera
+    // mais vê); mais longe, a neblina já esconde
+    return glm::vec3(0.0f, 0.0f, g_PosCarro.z - 20.0f);
+}
+
 static void EnviarIluminacao()
 {
     // Tarde de sol: luz direcional do sol + ambiente. A lâmpada da casa fica
@@ -1372,15 +1551,11 @@ static void EnviarIluminacao()
     glUniform3f(g_sun_color_uniform, v.cor_sol.x, v.cor_sol.y, v.cor_sol.z);
     glUniform3f(g_ambient_color_uniform, ambiente.x, ambiente.y, ambiente.z);
 
-    // À noite: faróis do carro (luzes pontuais à frente dele, iluminando a
-    // pista) e os postes mais próximos (luz em cone para baixo)
+    // À noite: os postes mais próximos (luz em cone para baixo; intensidade
+    // > 1.5 faz o shader tratar a lâmpada como poste)
     std::vector<glm::vec4> luzes;
     if (v.noite)
     {
-        // (intensidade até 1.5: acima disso o shader trata como poste)
-        const float distancias[] = { 6.0f, 12.0f, 19.0f };
-        for (int i = 0; i < 3; ++i)
-            luzes.push_back(glm::vec4(g_PosCarro.x, 0.9f + 0.2f * i, g_PosCarro.z - distancias[i], 1.5f));
         int k1 = (int)std::floor((g_PosCarro.z + 20.0f) / TAM_BLOCO);
         for (int k = k1; (int)luzes.size() < MAX_LAMPADAS; --k)
         {
@@ -1393,6 +1568,25 @@ static void EnviarIluminacao()
     if (!luzes.empty())
         glUniform4fv(g_lamp_position_uniform, (GLsizei)luzes.size(), glm::value_ptr(luzes[0]));
     glUniform3f(g_lamp_color_uniform, 2.1f, 1.85f, 1.35f);
+
+    // Faróis do carro do jogador: dois holofotes nas posições dos faróis do
+    // modelo, apontados para a frente e um pouco para baixo, girando junto
+    // com o carro. Acesos à noite e, mais fracos, na chuva e na neblina.
+    float forca_farol = v.noite ? 2.4f : (v.chuva || g_Variacao == VAR_NEBLINA) ? 0.8f : 0.0f;
+    if (forca_farol > 0.0f)
+    {
+        glm::mat4 M = MatrizCarroJogador();
+        glm::vec4 pos[2] = { M * glm::vec4( 0.68f, 0.67f, 2.05f, 1.0f),
+                             M * glm::vec4(-0.68f, 0.67f, 2.05f, 1.0f) };
+        pos[0].w = pos[1].w = forca_farol;
+        glm::vec3 dir = glm::normalize(glm::vec3(M * glm::vec4(0.0f, -0.09f, 1.0f, 0.0f)));
+        glUniform1i(g_farol_count_uniform, 2);
+        glUniform4fv(g_farol_pos_uniform, 2, glm::value_ptr(pos[0]));
+        glUniform4f(g_farol_dir_uniform, dir.x, dir.y, dir.z, 0.0f);
+        glUniform3f(g_farol_color_uniform, 1.0f, 0.95f, 0.82f);
+    }
+    else
+        glUniform1i(g_farol_count_uniform, 0);
     glUniform1f(g_time_uniform, g_TempoTotal);
     glUniform1i(g_tv_on_uniform, 0);
 
@@ -1466,7 +1660,9 @@ static void DesenharEstrada()
     g_CenarioNoite = V().noite; // janelas das casas acesas à noite
 
     glm::mat4 I = Matrix_Identity();
-    int k0 = (int)std::floor((g_PosCarro.z - VISTA_FRENTE) / TAM_BLOCO);
+    // No passo do mapa de sombra, só o trecho que o mapa cobre
+    float frente = Cena_PassoSombra() ? 75.0f : VISTA_FRENTE;
+    int k0 = (int)std::floor((g_PosCarro.z - frente) / TAM_BLOCO);
     int k1 = (int)std::floor((g_PosCarro.z + 30.0f) / TAM_BLOCO);
 
     for (int k = k0; k <= k1; ++k)
@@ -1589,7 +1785,13 @@ static void DesenharObstaculo(const Obstaculo& o)
 
         case OBS_CARRO:
             // Anda no sentido -z: a frente do modelo (+z) é girada 180 graus
-            Corrida_DesenharCarro(M * Matrix_Rotate_Y(PI), o.cor, g_TempoTotal * o.vel_z / RAIO_RODA, 0.0f, o.fase > 0.5f);
+        {
+            // Seta: para o lado da troca de faixa. O modelo é girado 180
+            // graus, então o lado +x do mundo é o lado -x do modelo.
+            float dx = o.x_alvo - o.pos.x;
+            int seta = o.atingido ? 0 : (dx > 0.05f) ? -1 : (dx < -0.05f) ? 1 : 0;
+            Corrida_DesenharCarro(M * Matrix_Rotate_Y(PI), o.cor, o.giro, 0.0f, o.fase > 0.5f, seta);
+        }
             break;
     }
 }
@@ -1614,7 +1816,7 @@ static void DesenharMoedas()
 // movimento do carro (velocidade relativa ao ar).
 static void DesenharChuva()
 {
-    if (!V().chuva)
+    if (!V().chuva || Cena_PassoSombra()) // gota não faz sombra
         return;
     const int   N = 320;
     const float QUEDA = 14.0f;                 // m/s
@@ -1650,12 +1852,7 @@ void Corrida_Desenhar()
     // Carro do jogador: inclina na direção da curva; pisca depois de uma batida
     bool pisca = g_Invulneravel > 0.0f && std::fmod(g_Invulneravel, 0.2f) < 0.1f;
     if (!pisca)
-    {
-        glm::mat4 M = Matrix_Translate(g_PosCarro.x, 0.0f, g_PosCarro.z)
-                    * Matrix_Rotate_Y(PI - 0.035f * g_VelLateral)
-                    * Matrix_Rotate_Z(-0.012f * g_VelLateral);
-        Corrida_DesenharCarro(M, COR_CARRO_JOGADOR, g_GiroRodas, -0.06f * g_VelLateral, g_Freando);
-    }
+        Corrida_DesenharCarro(MatrizCarroJogador(), COR_CARRO_JOGADOR, g_GiroRodas, -0.06f * g_VelLateral, g_Freando);
 
     // Desliga a neblina para o resto do quadro (interface)
     glUniform4f(g_fog_uniform, 0.0f, 0.0f, 0.0f, 0.0f);

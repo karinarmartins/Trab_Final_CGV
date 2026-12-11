@@ -134,7 +134,7 @@ void main()
             // Postes da rua (intensidade > 1.5): a luz sai em um cone para
             // baixo, que forma um círculo de luz no chão em volta do poste
             if (lamp_position[i].w > 1.5)
-                att *= smoothstep(0.5, 0.82, -dl.y / d); // cos(60 graus) a cos(35 graus)
+                att *= smoothstep(0.5, 0.82, dl.y / d); // dl aponta para a lâmpada (acima): cos(60) a cos(35 graus)
             vec4  ll  = dl / d;
             vec4  hl  = normalize(ll + v);
             gouraud_diffuse  += lamp_color * att * max(0.0, dot(n, ll));

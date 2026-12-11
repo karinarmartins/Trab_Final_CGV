@@ -197,6 +197,7 @@ glm::vec3 Cena_DirecaoLuz();
 // nada é escondido por tapar a vista e os discos de sombra de contato não
 // são desenhados.
 void Cena_DefinirPassoSombra(bool passo);
+bool Cena_PassoSombra();
 
 // Sol (para o céu, veja DesenharCeu em main.cpp): elevação de -1 (meia-noite)
 // a 1 (meio-dia) e azimute (radianos, atan2(z, x) da direção do sol).
@@ -311,6 +312,10 @@ extern GLint g_time_uniform;
 extern GLint g_tv_on_uniform;
 extern GLint g_fog_color_uniform;
 extern GLint g_base_color_uniform; // cor de MAT_LATARIA e MAT_PINTURA
+extern GLint g_farol_count_uniform;  // faróis da corrida (holofotes); 0 na casa
+extern GLint g_farol_pos_uniform;
+extern GLint g_farol_dir_uniform;
+extern GLint g_farol_color_uniform;
 extern GLint g_fog_uniform;        // neblina da corrida: rgb = cor, a = densidade (0 = sem)
 
 #endif // _CENA_H
