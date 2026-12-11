@@ -111,7 +111,12 @@ static void Cancelar()
     if (g_Carregando < 0)
         return;
     if (g_EhNovo)
+    {
+        // Ainda não pago: sai da casa. (Pode não ser o último da lista: um
+        // lixo pode ter sido criado depois dele.)
         g_Moveis.erase(g_Moveis.begin() + g_Carregando);
+        Personagem_MovelRemovido(g_Carregando);
+    }
     else
     {
         g_Moveis[g_Carregando].posicao   = g_PosOriginal;
@@ -171,9 +176,10 @@ void Decoracao_Clique(const Raio& raio)
         return;
     }
 
-    // O carro fica na rua: não é um móvel da decoração
+    // O carro fica na rua e o lixo se recolhe no modo jogo: não são móveis
+    // da decoração
     int i = Cena_MovelAtingido(raio);
-    if (i >= 0 && g_Moveis[i].tipo != CARRO)
+    if (i >= 0 && g_Moveis[i].tipo != CARRO && g_Moveis[i].tipo != LIXO)
     {
         g_Carregando  = i;
         g_EhNovo      = false;
@@ -222,6 +228,29 @@ void Decoracao_Tecla(int key, const Raio& raio)
         int tipo = Loja_ItemDaTecla(key - GLFW_KEY_0);
         if (tipo >= 0)
             Decoracao_Comprar(tipo, raio);
+    }
+}
+
+void Decoracao_MovelRemovido(int indice)
+{
+    // Os móveis depois do removido mudaram de índice
+    if (g_Carregando == indice)
+        Soltar();
+    else if (g_Carregando > indice)
+    {
+        g_Carregando -= 1;
+        g_MovelDestacado = g_Carregando;
+    }
+    for (size_t k = 0; k < g_EnfeitesJuntos.size(); )
+    {
+        if (g_EnfeitesJuntos[k].indice == indice)
+            g_EnfeitesJuntos.erase(g_EnfeitesJuntos.begin() + k);
+        else
+        {
+            if (g_EnfeitesJuntos[k].indice > indice)
+                g_EnfeitesJuntos[k].indice -= 1;
+            ++k;
+        }
     }
 }
 

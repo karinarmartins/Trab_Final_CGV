@@ -29,6 +29,12 @@ enum Acao
     ACAO_LIGAR_TV,    // televisão (liga/desliga)
     ACAO_LIGAR_LUZ,   // luminária (acende/apaga)
     ACAO_DIRIGIR,     // carro: começa o evento bônus (corrida)
+    // Lixo: recolher do chão -> jogar na lixeira da casa; lixeira cheia ->
+    // levar o saco para fora -> jogar na lixeira da rua
+    ACAO_RECOLHER_LIXO,     // lixo no chão
+    ACAO_JOGAR_NA_LIXEIRA,  // (automática, depois de recolher) lixeira da casa
+    ACAO_LEVAR_LIXO_FORA,   // lixeira da casa: tira o saco
+    ACAO_JOGAR_FORA,        // (automática) lixeira da rua
 };
 
 enum EstadoPersonagem
@@ -57,6 +63,9 @@ struct Personagem
     float         pose;          // 0 = em pé, 1 = na pose da ação (animado com dt)
 
     float         tempo_morte;   // segundos desde que morreu (animação de queda)
+
+    int           carregando_lixo; // lixos na mão (0 = nenhum; > 1 = saco cheio)
+    int           lixo_na_mao;     // qual lixo (veja Cena_VariacaoLixo), quando é um só
 };
 
 extern Personagem g_Personagem;

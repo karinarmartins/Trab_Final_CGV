@@ -367,6 +367,8 @@ int main(int argc, char* argv[])
         "../../data/textures/corrida/casca.png",           // 11: cenário: troncos
         "../../data/textures/corrida/folhagem.png",        // 12: cenário: copas, arbustos
         "../../data/textures/corrida/rocha.png",           // 13: cenário: pedras
+        "../../data/textures/corrida/papelao.png",         // 14: caixa de pizza (lixo)
+        "../../data/textures/corrida/pizza.png",           // 15: fatia de pizza (comer)
     });
     if (g_NumLoadedTextures != (GLuint)NUM_TEXTURAS_CASA + 1)
     {
