@@ -20,6 +20,8 @@ set(SOURCES
   src/cenario.cpp
   src/loja.cpp
   src/missoes.cpp
+  src/sombras.cpp
+  src/salvamento.cpp
   src/esqueleto.cpp
   src/correcao.cpp
   src/textrendering.cpp

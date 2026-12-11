@@ -63,6 +63,8 @@
 #include "ambiente.h"
 #include "loja.h"
 #include "missoes.h"
+#include "sombras.h"
+#include "salvamento.h"
 
 // Estrutura que representa um modelo geométrico carregado a partir de um
 // arquivo ".obj". Veja https://en.wikipedia.org/wiki/Wavefront_.obj_file .
@@ -238,11 +240,18 @@ GLint g_fog_color_uniform;
 GLint g_base_color_uniform;
 GLint g_fog_uniform;
 
-// Imagens carregadas com LoadTextureImage() em main() ("TextureImage0" a
-// "TextureImage14" no shader). O texture array da corrida vem logo depois,
-// na unidade NUM_TEXTURAS_CASA.
-static const int NUM_TEXTURAS_CASA = 15;
-static const int UNIDADE_CEU       = NUM_TEXTURAS_CASA + 1; // depois do array da corrida
+// Nome, no shader principal, da textura de cada unidade (0, 1, 2...), na
+// ordem em que são carregadas em main(). Os nomes "TextureImage<n>" são os
+// de antes de as texturas da casa irem para o array "TexturasCasa".
+static const char* NOMES_TEXTURAS[] = {
+    "TexturasCasa",
+    "TextureImage6", "TextureImage7", "TextureImage8", "TextureImage10",
+    "TextureImage11", "TextureImage12", "TextureImage13", "TextureImage14",
+    "TexturasCorrida",
+};
+static const int NUM_TEXTURAS_PRINCIPAIS = sizeof(NOMES_TEXTURAS) / sizeof(NOMES_TEXTURAS[0]);
+static const int UNIDADE_CEU    = NUM_TEXTURAS_PRINCIPAIS;     // usada só pelo programa do céu
+static const int UNIDADE_SOMBRA = NUM_TEXTURAS_PRINCIPAIS + 1; // shadow map (veja sombras.cpp)
 
 // Programa de GPU do céu (shader_ceu_vertex.glsl e shader_ceu_fragment.glsl)
 GLuint g_CeuProgramID = 0;
@@ -328,18 +337,26 @@ int main(int argc, char* argv[])
     //
     LoadShadersFromFiles();
 
-    // Carregamos as imagens de textura. A ORDEM importa: a i-ésima imagem vira
-    // "TextureImage<i>" em shader_fragment.glsl.
-    LoadTextureImage("../../data/textures/default_wood.png");             // TextureImage0: piso de madeira
-    LoadTextureImage("../../data/textures/default_stone_block.png");      // TextureImage1: piso do banheiro
-    LoadTextureImage("../../data/textures/default_silver_sandstone.png"); // TextureImage2: parede interna
-    LoadTextureImage("../../data/textures/default_brick.png");            // TextureImage3: tijolo
-    LoadTextureImage("../../data/textures/default_junglewood.png");       // TextureImage4: madeira dos móveis
-    LoadTextureImage("../../data/textures/wool_red.png");                 // TextureImage5: tecido vermelho
+    // Carregamos as imagens de textura. A ORDEM importa: cada imagem vai para
+    // a próxima unidade de textura livre, na ordem de NOMES_TEXTURAS (veja
+    // LoadShadersFromFiles).
+    //
+    // Unidade 0: as texturas pequenas (128x128) que se repetem pela casa,
+    // juntas em um texture array ("TexturasCasa" no shader). A ordem define
+    // a camada (CASA_* em shader_fragment.glsl).
+    LoadTextureArray({
+        "../../data/textures/default_wood.png",             // 0: piso de madeira
+        "../../data/textures/default_stone_block.png",      // 1: piso do banheiro
+        "../../data/textures/default_silver_sandstone.png", // 2: parede interna
+        "../../data/textures/default_brick.png",            // 3: tijolo
+        "../../data/textures/default_junglewood.png",       // 4: madeira dos móveis
+        "../../data/textures/wool_red.png",                 // 5: tecido vermelho
+        "../../data/textures/wool_white.png",               // 6: tecido branco
+    });
+    // Unidades 1 a 8: imagens de tamanhos diferentes, uma por unidade
     LoadTextureImage("../../data/textures/textura_gramada.png");          // TextureImage6: grama
     LoadTextureImage("../../data/textures/textura_chao.png");             // TextureImage7: pedra
     LoadTextureImage("../../data/textures/textura_arvore.png");           // TextureImage8: árvore
-    LoadTextureImage("../../data/textures/wool_white.png");               // TextureImage9: tecido branco
     LoadTextureImage("../../data/textures/personagem_pele.jpg");          // TextureImage10: pele da personagem
     LoadTextureImage("../../data/textures/personagem_cabelo.jpg");        // TextureImage11: cabelo da personagem
     LoadTextureImage("../../data/textures/personagem_olho.png");          // TextureImage12: olhos da personagem
@@ -370,9 +387,9 @@ int main(int argc, char* argv[])
         "../../data/textures/corrida/papelao.png",         // 14: caixa de pizza (lixo)
         "../../data/textures/corrida/pizza.png",           // 15: fatia de pizza (comer)
     });
-    if (g_NumLoadedTextures != (GLuint)NUM_TEXTURAS_CASA + 1)
+    if (g_NumLoadedTextures != (GLuint)NUM_TEXTURAS_PRINCIPAIS)
     {
-        fprintf(stderr, "ERROR: atualize NUM_TEXTURAS_CASA (main.cpp) com o numero de LoadTextureImage().\n");
+        fprintf(stderr, "ERROR: atualize NOMES_TEXTURAS (main.cpp) com as texturas carregadas em main().\n");
         std::exit(EXIT_FAILURE);
     }
 
@@ -386,6 +403,10 @@ int main(int argc, char* argv[])
         "../../data/textures/ceu/entardecer.jpg", // 1
         "../../data/textures/ceu/noite.jpg",      // 2
     });
+
+    // Mapa de sombra do sol (shadow mapping, veja sombras.h), na unidade
+    // depois das texturas
+    Sombras_Inicializar(UNIDADE_SOMBRA);
 
     // Construímos a representação de objetos geométricos através de malhas de triângulos
     ObjModel spheremodel("../../data/sphere.obj");
@@ -466,7 +487,7 @@ int main(int argc, char* argv[])
         if (corrida)
         {
             Corrida_Atualizar(window, dt);
-            Necessidades_Atualizar(dt, false);
+            Necessidades_Atualizar(dt, 0.0f, false);
         }
         else
         {
@@ -475,7 +496,12 @@ int main(int argc, char* argv[])
                 Menu_Fechar();
             Personagem_Atualizar(dt);
             Menu_Atualizar(dt);
-            Necessidades_Atualizar(dt, g_Personagem.balanco > 0.5f);
+            // Parada à toa (sem andar nem fazer nada) as necessidades caem
+            // mais rápido. Decorando a casa não conta: o jogador está ocupado.
+            bool ocioso = g_Personagem.estado == EST_LIVRE && !g_Personagem.tem_destino &&
+                          !g_Personagem.acao_pendente && !g_ModoDecoracao;
+            float esforco = (g_Personagem.balanco > 0.5f) ? (g_PassoRapido ? 2.0f : 1.0f) : 0.0f;
+            Necessidades_Atualizar(dt, esforco, ocioso);
             Camera_Atualizar(window, dt, g_Personagem.posicao);
             Cena_Atualizar(dt, g_Personagem.posicao); // portas e TV
             Ambiente_Atualizar(dt, g_Personagem.posicao); // trânsito e pássaros
@@ -549,23 +575,49 @@ int main(int argc, char* argv[])
         if (corrida)
         {
             // Evento bônus: estrada, obstáculos, moedas, carro e placar
+            // (sem sombras: a pista tem iluminação própria)
+            Sombras_Usar(false);
             Corrida_Desenhar();
             Corrida_DesenharHUD(window);
         }
         else
         {
             Cena_DefinirPosicaoCamera(glm::vec3(Camera_Posicao()));
-            Cena_DefinirMatrizVisao(projection * view);
-            {
-                // Ponto do chão no centro da tela: o raio da câmera para a
-                // frente (-z da câmera) encontra o plano y = 0
-                glm::mat4 inv = glm::inverse(view);
-                glm::vec3 origem = glm::vec3(inv[3]);
-                glm::vec3 frente = -glm::normalize(glm::vec3(inv[2]));
-                float t = (frente.y < -1e-3f) ? std::min(60.0f, -origem.y / frente.y) : 30.0f;
-                Cena_DefinirFocoCamera(origem + frente * t);
-            }
+
+            // Ponto do chão no centro da tela: o raio da câmera para a
+            // frente (-z da câmera) encontra o plano y = 0
+            glm::mat4 inv = glm::inverse(view);
+            glm::vec3 origem = glm::vec3(inv[3]);
+            glm::vec3 frente = -glm::normalize(glm::vec3(inv[2]));
+            float t = (frente.y < -1e-3f) ? std::min(60.0f, -origem.y / frente.y) : 30.0f;
+            glm::vec3 foco = origem + frente * t;
+            Cena_DefinirFocoCamera(foco);
             Decoracao_Atualizar(RaioDoCursor(window));
+
+            // Sombras, passo 1: a cena vista do sol, só profundidade. O mapa
+            // cobre um quadrado em volta do ponto que a câmera olha, maior
+            // quando a câmera está longe (veja sombras.h).
+            if (g_SombrasLigadas)
+            {
+                float raio = std::max(12.0f, std::min(35.0f, 0.9f * t));
+                Sombras_Preparar(foco, raio, Cena_DirecaoLuz());
+                Sombras_ComecarPasso();
+                Cena_DefinirPassoSombra(true);
+                Cena_DefinirMatrizVisao(Sombras_Matriz()); // frustum culling do sol
+                Cena_Desenhar();
+                Ambiente_Desenhar();
+                Personagem_Desenhar();
+                Cena_DefinirPassoSombra(false);
+
+                int largura_fb, altura_fb;
+                glfwGetFramebufferSize(window, &largura_fb, &altura_fb);
+                Sombras_TerminarPasso(largura_fb, altura_fb);
+                glUniformMatrix4fv(g_view_uniform       , 1 , GL_FALSE , glm::value_ptr(view));
+                glUniformMatrix4fv(g_projection_uniform , 1 , GL_FALSE , glm::value_ptr(projection));
+            }
+            // Passo 2: desenho normal, consultando o mapa
+            Cena_DefinirMatrizVisao(projection * view);
+            Sombras_Usar(true);
 
             // Céu (domo com os panoramas), atrás de tudo
             if (g_UsePerspectiveProjection)
@@ -609,6 +661,7 @@ int main(int argc, char* argv[])
             // Avisos ("+50 moedas"...) e tela de vitória, por cima de tudo
             UI_DesenharAvisos(window, dt);
             Missoes_DesenharVitoria(window);
+            Necessidades_DesenharFimDeJogo(window);
         }
 
         // Imprimimos na tela informação sobre o número de quadros renderizados
@@ -740,8 +793,8 @@ void LoadTextureArray(const std::vector<std::string>& arquivos)
         if (i == 0) { largura = w; altura = h; }
         if (w != largura || h != altura)
         {
-            fprintf(stderr, "ERROR: \"%s\" tem %dx%d, mas as camadas do texture array devem ter %dx%d "
-                            "(rode tools/preparar_texturas_corrida.py).\n", arquivos[i].c_str(), w, h, largura, altura);
+            fprintf(stderr, "ERROR: \"%s\" tem %dx%d, mas as camadas do texture array devem ter o mesmo "
+                            "tamanho, %dx%d (veja tools/preparar_texturas_corrida.py).\n", arquivos[i].c_str(), w, h, largura, altura);
             std::exit(EXIT_FAILURE);
         }
         camadas.insert(camadas.end(), data, data + (size_t)w * h * 3);
@@ -880,14 +933,10 @@ void LoadShadersFromFiles()
 
     // Variáveis em "shader_fragment.glsl" para acesso das imagens de textura
     glUseProgram(g_GpuProgramID);
-    for (int i = 0; i < NUM_TEXTURAS_CASA; ++i) // uma por LoadTextureImage() em main()
-    {
-        char nome[32];
-        snprintf(nome, sizeof(nome), "TextureImage%d", i);
-        glUniform1i(glGetUniformLocation(g_GpuProgramID, nome), i);
-    }
-    // O texture array da corrida é carregado logo depois delas
-    glUniform1i(glGetUniformLocation(g_GpuProgramID, "TexturasCorrida"), NUM_TEXTURAS_CASA);
+    for (int i = 0; i < NUM_TEXTURAS_PRINCIPAIS; ++i)
+        glUniform1i(glGetUniformLocation(g_GpuProgramID, NOMES_TEXTURAS[i]), i);
+    glUniform1i(glGetUniformLocation(g_GpuProgramID, "MapaSombra"), UNIDADE_SOMBRA);
+    Sombras_BuscarUniforms(g_GpuProgramID);
     glUseProgram(0);
 
     // Programa de GPU do céu
@@ -1488,6 +1537,10 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
         if (py < Necessidades_TopoPainel(window))
             return;
 
+        // Morta: nada a fazer até recomeçar (tecla N)
+        if (Necessidades_Morto())
+            return;
+
         Raio raio = RaioDoCursor(window);
 
         // Catálogo da loja (modo decoração): compra o item clicado
@@ -1514,8 +1567,6 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
             float x, y;
             CursorNDC(window, x, y);
             float t;
-            if (Necessidades_Morto())
-                return; // morto: nada a fazer até recomeçar (tecla N)
             if (Menu_Aberto())
                 Menu_Clique(window, x, y);
             else if (Intersecao_Raio_AABB(raio, Personagem_AABB(), t))
@@ -1617,6 +1668,30 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mod)
         return;
     }
 
+    // Personagem morta: só N (recomeçar) e as teclas de visualização
+    if (Necessidades_Morto())
+    {
+        if (key == GLFW_KEY_N)
+        {
+            // Recomeça do zero: casa, moedas, missões e relógio
+            Menu_Fechar();
+            if (g_ModoDecoracao)
+            {
+                Decoracao_AlternarModo();
+                Camera_VistaDeCima(false);
+            }
+            Necessidades_Inicializar();
+            Cena_Inicializar();
+            Personagem_Inicializar();
+            Loja_Inicializar();
+            Missoes_Inicializar();
+            UI_Aviso("Novo jogo! Cuide bem da personagem desta vez.", true);
+        }
+        else if (key != GLFW_KEY_V && key != GLFW_KEY_G && key != GLFW_KEY_H &&
+                 key != GLFW_KEY_P && key != GLFW_KEY_O && key != GLFW_KEY_R)
+            return;
+    }
+
     // C: troca de câmera (casa -> personagem -> livre), em curva de Bézier
     if (key == GLFW_KEY_C && !g_ModoDecoracao)
         Camera_Alternar();
@@ -1633,13 +1708,31 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mod)
         Camera_VistaDeCima(g_ModoDecoracao);
     }
 
-    // N: recomeça depois que o personagem morreu
-    if (key == GLFW_KEY_N && Necessidades_Morto())
+    // F5 / F9: salva / carrega a casa (móveis e moedas) em data/casa_salva.txt.
+    // Não dá para carregar com um móvel na mão no modo decoração.
+    if (key == GLFW_KEY_F5)
+        Salvamento_Salvar();
+    if (key == GLFW_KEY_F9)
     {
-        Menu_Fechar();
-        Necessidades_Inicializar();
-        Personagem_Inicializar();
+        if (g_ModoDecoracao && Decoracao_Carregando())
+            UI_Aviso("Solte ou cancele o movel antes de carregar", false);
+        else
+        {
+            Menu_Fechar();
+            Salvamento_Carregar();
+        }
     }
+
+    // F: passo rápido da personagem
+    if (key == GLFW_KEY_F)
+    {
+        g_PassoRapido = !g_PassoRapido;
+        UI_Aviso(g_PassoRapido ? "Passo rapido: ela anda mais rapido, mas cansa mais" : "Passo normal", true);
+    }
+
+    // G: liga/desliga as sombras do sol (shadow mapping)
+    if (key == GLFW_KEY_G)
+        g_SombrasLigadas = !g_SombrasLigadas;
 
     // T: velocidade do relógio do jogo (1x, 10x, 60x)
     if (key == GLFW_KEY_T)
@@ -1687,7 +1780,9 @@ void TextRendering_ShowHUD(GLFWwindow* window)
         camera = "Camera PERSONAGEM: botao direito gira, rodinha zoom";
     escreve(camera + "   [C troca]");
 
-    escreve(g_ParedesRecortadas ? "Paredes: recortadas [V]   Tempo: T" : "Paredes: altas [V]   Tempo: T");
+    escreve(std::string(g_ParedesRecortadas ? "Paredes: recortadas [V]" : "Paredes: altas [V]") +
+            "   Sombras: " + (g_SombrasLigadas ? "sim" : "nao") + " [G]   Tempo: T");
+    escreve(std::string("Passo: ") + (g_PassoRapido ? "rapido" : "normal") + " [F]   F5 salva a casa   F9 carrega");
 
     if (g_ModoDecoracao)
     {

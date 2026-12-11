@@ -124,8 +124,20 @@ static void Caixa(const glm::mat4& base, int material, glm::vec3 min, glm::vec3 
     Cena_DesenharCaixa(base, material, min, max);
 }
 
+// true durante o passo do mapa de sombra (veja Cena_DefinirPassoSombra)
+static bool g_PassoSombra = false;
+
+void Cena_DefinirPassoSombra(bool passo)
+{
+    g_PassoSombra = passo;
+}
+
 void Cena_DesenharSombra(float x, float z, float rx, float rz)
 {
+    // O disco é só um efeito na tela: não deve fazer sombra no mapa do sol
+    if (g_PassoSombra)
+        return;
+
     // Esfera bem achatada, 6 mm acima do piso. Desenhada com transparência
     // (blending) e sem escrever no Z-buffer, para não esconder nada.
     glEnable(GL_BLEND);
@@ -273,7 +285,7 @@ void Cena_DefinirFocoCamera(glm::vec3 foco)
 // câmera está dentro dela): o objeto taparia a vista
 static bool TapaAVista(const AABB& c)
 {
-    if (!g_TemFoco)
+    if (!g_TemFoco || g_PassoSombra) // para o sol, nada é escondido
         return false;
     glm::vec3 d = g_FocoCamera - g_PosicaoCamera;
     float dist = glm::length(d);
@@ -329,7 +341,9 @@ bool Cena_CaixaVisivel(const AABB& c)
 // isto é, se a câmera e o centro da casa (origem) estão em lados opostos dela.
 static bool ParedeNaFrente(int eixo, float coordenada)
 {
-    if (!g_ParedesRecortadas)
+    // O recorte é só para a câmera ver dentro da casa: para o sol, as
+    // paredes continuam inteiras e fazem sombra dentro dos cômodos
+    if (!g_ParedesRecortadas || g_PassoSombra)
         return false;
     return (g_PosicaoCamera[eixo] - coordenada) * (0.0f - coordenada) < 0.0f;
 }
@@ -1308,22 +1322,16 @@ glm::vec3 Cena_CorCeu()
 static void EnviarIluminacao()
 {
     float e = ElevacaoSol();
-    float a = (HoraDoDia() - 6.0f) / 12.0f * PI; // 0 ao nascer, pi ao pôr do sol
 
-    glm::vec3 direcao, cor;
+    // Sol de dia (nasce a leste, +x, e se põe a oeste, -x); lua à noite
+    glm::vec3 direcao = Cena_DirecaoLuz(), cor;
     if (e > -0.05f)
     {
-        // Sol: nasce a leste (+x) e se põe a oeste (-x)
-        direcao = glm::vec3(std::cos(a), std::max(e, 0.05f), -0.45f);
         glm::vec3 branco(1.0f, 0.95f, 0.85f), laranja(1.0f, 0.55f, 0.30f);
         cor = glm::mix(laranja, branco, Suave(0.0f, 0.4f, e)) * Suave(-0.05f, 0.12f, e);
     }
     else
-    {
-        // Lua: luz fraca e azulada
-        direcao = glm::vec3(0.3f, 1.0f, 0.4f);
-        cor = glm::vec3(0.10f, 0.12f, 0.22f);
-    }
+        cor = glm::vec3(0.10f, 0.12f, 0.22f); // lua: luz fraca e azulada
 
     glm::vec3 ambiente = glm::mix(glm::vec3(0.06f, 0.07f, 0.12f), glm::vec3(0.22f, 0.24f, 0.28f), Suave(-0.15f, 0.3f, e));
 
@@ -1347,6 +1355,15 @@ static void EnviarIluminacao()
     glm::vec3 ceu = Cena_CorCeu();
     glUniform3f(g_fog_color_uniform, ceu.r, ceu.g, ceu.b);
     glUniform1i(g_tv_on_uniform, 0); // cada TV envia o seu estado (DesenharMovel)
+}
+
+glm::vec3 Cena_DirecaoLuz()
+{
+    float e = ElevacaoSol();
+    float a = (HoraDoDia() - 6.0f) / 12.0f * PI; // 0 ao nascer, pi ao pôr do sol
+    if (e > -0.05f)
+        return glm::vec3(std::cos(a), std::max(e, 0.05f), -0.45f);
+    return glm::vec3(0.3f, 1.0f, 0.4f);
 }
 
 void Cena_InfoSol(float& elevacao, float& azimute)

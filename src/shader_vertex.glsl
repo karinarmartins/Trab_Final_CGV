@@ -46,6 +46,23 @@ int Comodo(vec4 p)
     return (p.z < 1.0) ? 2 : 3;
 }
 
+// Sombras (veja shader_fragment.glsl e sombras.h). Na estátua, que é
+// iluminada por vértice, a sombra também é consultada por vértice.
+uniform int  sombra_ativa;
+uniform mat4 matriz_sombra;
+uniform float texel_sombra;
+uniform sampler2DShadow MapaSombra;
+
+float SombraVertice(vec4 p, vec4 n)
+{
+    if (sombra_ativa == 0)
+        return 1.0;
+    vec3 c = (matriz_sombra * (p + n * texel_sombra * 3.0)).xyz * 0.5 + 0.5;
+    if (c.z > 1.0)
+        return 1.0;
+    return texture(MapaSombra, vec3(c.xy, c.z - 0.00002));
+}
+
 // Saídas interpoladas pelo rasterizador
 out vec4 position_world;
 out vec4 position_model;
@@ -101,8 +118,9 @@ void main()
         // Sol
         vec4 ls = normalize(sun_direction);
         vec4 hs = normalize(ls + v);
-        gouraud_diffuse  += sun_color * max(0.0, dot(n, ls));
-        gouraud_specular += sun_color * pow(max(0.0, dot(n, hs)), 30.0);
+        float sombra = SombraVertice(position_world, n);
+        gouraud_diffuse  += sun_color * sombra * max(0.0, dot(n, ls));
+        gouraud_specular += sun_color * sombra * pow(max(0.0, dot(n, hs)), 30.0);
 
         // Lâmpadas
         int comodo = Comodo(position_world);

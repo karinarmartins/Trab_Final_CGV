@@ -70,6 +70,11 @@ struct Personagem
 
 extern Personagem g_Personagem;
 
+// Passo rápido (tecla F): a personagem anda 1.75x mais rápido, com a
+// animação de caminhada acelerada junto, e gasta mais energia.
+extern bool g_PassoRapido;
+float Personagem_Velocidade(); // metros por segundo, conforme o passo
+
 void Personagem_Inicializar();
 
 // Define um ponto do chão para onde o personagem deve andar.

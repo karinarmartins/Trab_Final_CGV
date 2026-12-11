@@ -30,6 +30,14 @@ static float g_TempoDesvio = 0.0f;
 static int   g_Replanejamentos = 0; // rotas recalculadas desde o último comando
 
 static const float VELOCIDADE      = 1.6f;  // metros por segundo
+static const float FATOR_RAPIDO    = 1.75f; // passo rápido (tecla F): 2.8 m/s
+
+bool g_PassoRapido = false;
+
+float Personagem_Velocidade()
+{
+    return g_PassoRapido ? VELOCIDADE * FATOR_RAPIDO : VELOCIDADE;
+}
 static const float VELOCIDADE_GIRO = 10.0f; // quão rápido vira para a direção do movimento
 static const float RAIO_COLISAO    = 0.25f; // esfera usada no teste de colisão
 static const float ALTURA_COLISAO  = 0.5f;  // altura do centro dessa esfera
@@ -798,7 +806,7 @@ void Personagem_Atualizar(float dt)
     {
         // 2) Passo deste quadro: distância = velocidade * delta t. Não
         //    passamos do destino.
-        float passo = VELOCIDADE * dt;
+        float passo = Personagem_Velocidade() * dt;
         if (P.tem_destino && !g_Rota.empty())
             passo = std::fmin(passo, glm::length(g_Rota.front() - P.posicao));
 
@@ -895,7 +903,7 @@ void Personagem_Atualizar(float dt)
     if (andando)
         // Tempo do clip de andar: acelerado para os passos acompanharem a
         // velocidade do personagem (sem os pés "patinarem" no chão)
-        P.fase_passo += dt * VELOCIDADE / std::max(0.1f, Esqueleto_Medidas().velocidade_andar);
+        P.fase_passo += dt * Personagem_Velocidade() / std::max(0.1f, Esqueleto_Medidas().velocidade_andar);
 }
 
 AABB Personagem_AABB()

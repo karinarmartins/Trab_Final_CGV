@@ -1,4 +1,4 @@
-// Menu de ações desenhado em 2D por cima da cena (veja ui.h).
+git rebase --continue// Menu de ações desenhado em 2D por cima da cena (veja ui.h).
 
 #include <cmath>
 #include <string>

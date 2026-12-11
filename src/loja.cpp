@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <glm/glm.hpp>
@@ -62,6 +63,11 @@ int Loja_Moedas()
 void Loja_Ganhar(int moedas)
 {
     g_Moedas += moedas;
+}
+
+void Loja_DefinirMoedas(int moedas)
+{
+    g_Moedas = std::max(0, moedas);
 }
 
 bool Loja_Gastar(int moedas)

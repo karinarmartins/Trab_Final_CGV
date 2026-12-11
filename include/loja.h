@@ -25,6 +25,7 @@ void Loja_Inicializar(); // carteira inicial
 int  Loja_Moedas();
 void Loja_Ganhar(int moedas);
 bool Loja_Gastar(int moedas); // false (e não gasta) se não houver moedas suficientes
+void Loja_DefinirMoedas(int moedas); // ao carregar uma casa salva
 
 // Preço de cada tipo de móvel (0 = não está à venda, ex: o carro) e quanto
 // a loja paga por um móvel usado.

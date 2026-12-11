@@ -114,16 +114,25 @@ uniform int   tv_on;
 
 // Imagens de textura (ordem de carregamento em main.cpp). Todas são da
 // coleção hand-painted do OpenGameArt.org (veja data/FONTES.txt).
-uniform sampler2D TextureImage0; // piso de madeira (tábuas)
-uniform sampler2D TextureImage1; // piso do banheiro (pedra)
-uniform sampler2D TextureImage2; // parede interna
-uniform sampler2D TextureImage3; // tijolo
-uniform sampler2D TextureImage4; // madeira escura dos móveis
-uniform sampler2D TextureImage5; // tecido vermelho (sofá, cama)
+// As 7 texturas pequenas (128x128) que se repetem pela casa ficam juntas em
+// um texture array: ocupam uma unidade de textura só, o que deixa espaço
+// para o shadow map sem passar do limite de 16 unidades do OpenGL 3.3.
+uniform sampler2DArray TexturasCasa;
+#define CASA_PISO_MADEIRA    0.0 // piso de madeira (tábuas)
+#define CASA_PISO_PEDRA      1.0 // piso do banheiro (pedra)
+#define CASA_PAREDE          2.0 // parede interna
+#define CASA_TIJOLO          3.0 // tijolo
+#define CASA_MADEIRA         4.0 // madeira escura dos móveis
+#define CASA_TECIDO_VERMELHO 5.0 // tecido vermelho (sofá, cama)
+#define CASA_TECIDO_BRANCO   6.0 // tecido branco (travesseiros, roupa, cúpula)
+vec4 TexCasa(float camada, vec2 uv)
+{
+    return texture(TexturasCasa, vec3(uv, camada));
+}
+
 uniform sampler2D TextureImage6; // grama
 uniform sampler2D TextureImage7; // pedra (calçada)
 uniform sampler2D TextureImage8; // árvore (folhagem, fundo azul)
-uniform sampler2D TextureImage9; // tecido branco (travesseiros, roupa, cúpula)
 uniform sampler2D TextureImage10; // pele da personagem (rosto pintado, batom)
 uniform sampler2D TextureImage11; // cabelo da personagem (tons de cinza)
 uniform sampler2D TextureImage12; // olhos da personagem
@@ -183,6 +192,49 @@ vec3 CorTingida(float camada, float metros_por_repeticao)
     return base_color * 2.0 * detalhe;
 }
 
+// --- Sombras (shadow mapping; veja sombras.h) --------------------------------
+// passo_sombra = desenhando do ponto de vista do sol (só a profundidade
+// importa). sombra_ativa = ler o mapa no desenho normal (desligado na
+// corrida e com a tecla G).
+uniform bool passo_sombra;
+uniform int  sombra_ativa;
+uniform mat4 matriz_sombra;   // mundo -> espaço de recorte do sol
+uniform float texel_sombra;   // lado de um texel do mapa, em metros
+uniform sampler2DShadow MapaSombra;
+
+// Quanto do sol chega ao ponto p (0 = sombra, 1 = sol direto). n = normal e
+// l = direção do sol, os dois normalizados.
+float Sombra(vec4 p, vec4 n, vec4 l)
+{
+    if (sombra_ativa == 0)
+        return 1.0;
+
+    // "Normal offset": consulta o mapa num ponto levemente deslocado para
+    // fora da superfície (mais quando o sol bate rasante), o que evita que
+    // a superfície faça sombra nela mesma
+    float cos_l = clamp(dot(n, l), 0.0, 1.0);
+    vec4  q = p + n * texel_sombra * (1.5 + 3.0 * (1.0 - cos_l));
+
+    // Ortográfica: w = 1, não precisa dividir. NDC [-1, 1] -> [0, 1]
+    vec3 c = (matriz_sombra * q).xyz * 0.5 + 0.5;
+    if (c.z > 1.0)
+        return 1.0;
+
+    // PCF: média de 3x3 comparações vizinhas (cada uma ainda é filtrada
+    // bilinearmente pela GPU), para a borda da sombra não ficar serrilhada
+    vec2  t = 1.0 / vec2(textureSize(MapaSombra, 0));
+    float luz = 0.0;
+    for (int i = -1; i <= 1; ++i)
+        for (int j = -1; j <= 1; ++j)
+            luz += texture(MapaSombra, vec3(c.xy + vec2(i, j) * t, c.z - 0.00002));
+    luz /= 9.0;
+
+    // Some aos poucos perto da borda do mapa, em vez de acabar num corte
+    vec2  borda = min(c.xy, 1.0 - c.xy);
+    float fade  = smoothstep(0.0, 0.06, min(borda.x, borda.y));
+    return mix(1.0, luz, fade);
+}
+
 // Ruído simples para texturas procedurais
 float Hash(vec3 p)
 {
@@ -191,6 +243,21 @@ float Hash(vec3 p)
 
 void main()
 {
+    // Passo do mapa de sombra: a cor não é gravada (o framebuffer só tem
+    // profundidade). Só as folhas das árvores precisam do teste da textura,
+    // para a sombra ter o formato da copa e não de um retângulo.
+    if (passo_sombra)
+    {
+        if (object_id == MAT_FOLHAGEM)
+        {
+            vec3 k = texture(TextureImage8, texcoords).rgb;
+            if (k.b > k.g + 0.02 && k.b > k.r + 0.05)
+                discard;
+        }
+        color = vec4(1.0);
+        return;
+    }
+
     vec4 camera_position = inverse(view) * vec4(0.0, 0.0, 0.0, 1.0);
 
     vec4 p = position_world;
@@ -207,37 +274,37 @@ void main()
 
     if (object_id == MAT_PISO_MADEIRA)
     {
-        Kd = texture(TextureImage0, ProjecaoPlanar(1.2)).rgb;
+        Kd = TexCasa(CASA_PISO_MADEIRA, ProjecaoPlanar(1.2)).rgb;
         modelo = 0;
     }
     else if (object_id == MAT_PISO_AZULEJO)
     {
-        Kd = texture(TextureImage1, ProjecaoPlanar(0.8)).rgb;
+        Kd = TexCasa(CASA_PISO_PEDRA, ProjecaoPlanar(0.8)).rgb;
         modelo = 0;
     }
     else if (object_id == MAT_PAREDE_INTERNA)
     {
-        Kd = texture(TextureImage2, ProjecaoPlanar(1.5)).rgb * vec3(1.30, 1.20, 1.00); // tom creme
+        Kd = TexCasa(CASA_PAREDE, ProjecaoPlanar(1.5)).rgb * vec3(1.30, 1.20, 1.00); // tom creme
         modelo = 0;
     }
     else if (object_id == MAT_PAREDE_TIJOLO)
     {
-        Kd = texture(TextureImage3, ProjecaoPlanar(1.2)).rgb;
+        Kd = TexCasa(CASA_TIJOLO, ProjecaoPlanar(1.2)).rgb;
         modelo = 0;
     }
     else if (object_id == MAT_MADEIRA)
     {
-        Kd = texture(TextureImage4, ProjecaoPlanar(0.8)).rgb;
+        Kd = TexCasa(CASA_MADEIRA, ProjecaoPlanar(0.8)).rgb;
         Ks = vec3(0.25); q = 25.0; modelo = 1;
     }
     else if (object_id == MAT_TECIDO)
     {
-        Kd = texture(TextureImage5, ProjecaoPlanar(0.4)).rgb;
+        Kd = TexCasa(CASA_TECIDO_VERMELHO, ProjecaoPlanar(0.4)).rgb;
         modelo = 0;
     }
     else if (object_id == MAT_TECIDO_CLARO)
     {
-        Kd = texture(TextureImage9, ProjecaoPlanar(0.4)).rgb * 0.95;
+        Kd = TexCasa(CASA_TECIDO_BRANCO, ProjecaoPlanar(0.4)).rgb * 0.95;
         modelo = 0;
     }
     else if (object_id == MAT_CERAMICA)
@@ -307,7 +374,7 @@ void main()
         vec4 d = position_model - c;
         float U = (atan(d.x, d.z) + M_PI) / (2.0 * M_PI);
         float V = (asin(d.y / length(d)) + M_PI_2) / M_PI;
-        Kd = texture(TextureImage9, vec2(U, V) * 2.0).rgb * vec3(1.0, 0.85, 0.6);
+        Kd = TexCasa(CASA_TECIDO_BRANCO, vec2(U, V) * 2.0).rgb * vec3(1.0, 0.85, 0.6);
         modelo = 3;
     }
     else if (object_id == MAT_PELE)
@@ -320,13 +387,13 @@ void main()
     else if (object_id == MAT_CAMISA)
     {
         // Tecido tingido de azul
-        Kd = texture(TextureImage9, ProjecaoPlanar(0.25)).rgb * vec3(0.20, 0.62, 0.55); // camiseta verde-água
+        Kd = TexCasa(CASA_TECIDO_BRANCO, ProjecaoPlanar(0.25)).rgb * vec3(0.20, 0.62, 0.55); // camiseta verde-água
         modelo = 0;
     }
     else if (object_id == MAT_CALCA)
     {
         // Calça jeans: tecido tingido de azul escuro
-        Kd = texture(TextureImage9, ProjecaoPlanar(0.25)).rgb * vec3(0.16, 0.22, 0.42);
+        Kd = TexCasa(CASA_TECIDO_BRANCO, ProjecaoPlanar(0.25)).rgb * vec3(0.16, 0.22, 0.42);
         modelo = 0;
     }
     else if (object_id == MAT_PLANTA)
@@ -577,6 +644,10 @@ void main()
         if (dupla_face)
             difuso_sol = 0.45 + 0.55 * difuso_sol;
 
+        // Algo entre o ponto e o sol? (shadow mapping)
+        float sombra = Sombra(p, n, ls);
+        difuso_sol *= sombra;
+
         // Lâmpadas (luzes pontuais com atenuação pela distância): soma a
         // contribuição difusa e especular de cada luminária acesa
         vec3 difuso_lamps = vec3(0.0);
@@ -584,8 +655,10 @@ void main()
         int comodo = Comodo(p);
         for (int i = 0; i < lamp_count; ++i)
         {
-            if (Comodo(lamp_position[i]) != comodo)
-                continue; // parede no meio: a luz não chega
+            // Na casa, uma parede no meio bloqueia a luz. Na corrida (neblina
+            // ligada) não há cômodos: faróis e postes iluminam tudo.
+            if (fog.a == 0.0 && Comodo(lamp_position[i]) != comodo)
+                continue;
             vec4  dl  = vec4(lamp_position[i].xyz, 1.0) - p;
             float d   = length(dl);
             float att = lamp_position[i].w / (1.0 + 0.7 * d * d); // w = intensidade
@@ -614,7 +687,7 @@ void main()
         {
             // Blinn-Phong: soma o termo especular (vetor "half-way" h)
             vec4 hs = normalize(ls + v);
-            float esp_sol = (difuso_sol > 0.0) ? pow(max(0.0, dot(n, hs)), q) : 0.0;
+            float esp_sol = (difuso_sol > 0.0) ? sombra * pow(max(0.0, dot(n, hs)), q) : 0.0;
             cor += Ks * (sun_color * esp_sol + esp_lamps);
         }
 
