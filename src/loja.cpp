@@ -34,6 +34,7 @@ static const ItemLoja ITENS[] = {
     { MESA,           "Mesa",               90,  1 },
     { PIA,            "Pia",               110,  8 },
     { VASO_SANITARIO, "Vaso sanitario",    120,  7 },
+    { CHUVEIRO,       "Chuveiro",          150, -1 },
     { SOFA,           "Sofa",              180,  3 },
     { TELEVISAO,      "Televisao",         200,  0 },
     { CAMA,           "Cama",              220,  4 },

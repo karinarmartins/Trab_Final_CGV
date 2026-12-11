@@ -1,9 +1,19 @@
 # Library load path para o homebrew em M1 Macs atualizado com base na sugestão
 # do aluno Matheus de Moraes Costa em 2022/2.
+#
+# Mesma lista de fontes do CMakeLists.txt: um arquivo novo precisa entrar
+# nos dois.
 
-./bin/macOS/main: src/*.cpp include/*.h
+FONTES = src/main.cpp src/recursos.cpp src/cena.cpp src/camera.cpp src/collisions.cpp \
+         src/decoracao.cpp src/menu.cpp src/necessidades.cpp src/ui.cpp src/personagem.cpp \
+         src/corrida.cpp src/corrida_desenho.cpp src/ambiente.cpp src/cenario.cpp src/loja.cpp \
+         src/missoes.cpp src/sombras.cpp src/salvamento.cpp src/particulas.cpp src/bloom.cpp \
+         src/esqueleto.cpp src/correcao.cpp src/textrendering.cpp src/tiny_obj_loader.cpp \
+         src/stb_image.cpp src/glad.c
+
+./bin/macOS/main: src/*.cpp src/*.glsl include/*.h
 	mkdir -p bin/macOS
-	g++ -std=c++11 -Wall -Wno-deprecated-declarations -Wno-unused-function -g -I ./include/ -o ./bin/macOS/main src/main.cpp src/glad.c src/textrendering.cpp src/tiny_obj_loader.cpp src/stb_image.cpp -framework OpenGL -L/usr/local/lib -L/opt/homebrew/Cellar -lglfw -lm -ldl -lpthread
+	g++ -std=c++11 -Wall -Wno-deprecated-declarations -Wno-unused-function -g -I ./include/ -o ./bin/macOS/main $(FONTES) -framework OpenGL -L/usr/local/lib -L/opt/homebrew/Cellar -L/opt/homebrew/lib -lglfw -lm -ldl -lpthread
 
 .PHONY: clean run
 clean:

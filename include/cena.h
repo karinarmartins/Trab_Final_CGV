@@ -33,6 +33,7 @@ enum TipoMovel
     CARRO,       // carro do personagem, estacionado na rua (evento bônus)
     LIXEIRA,     // lixeira da casa (guarda até CAPACIDADE_LIXEIRA lixos)
     LIXO,        // lixo no chão (embalagem, saco...): gerado ao comer e ver TV
+    CHUVEIRO,    // box do banheiro (desenhado no código, sem modelo 3D)
     NUM_TIPOS_MOVEL
 };
 
@@ -105,6 +106,7 @@ enum Material
     MAT_ROCHA          = 43, // pedras
     MAT_PAPELAO        = 44, // caixa de pizza (lixo), tingido por base_color
     MAT_PIZZA          = 45, // fatia de pizza (foto colorida; base_color.r = quanto já foi comido)
+    MAT_PARTICULA      = 46, // partícula (billboard com borda suave; veja particulas.h)
 };
 
 // Enfeites (estátua, vaso de planta) ficam em cima de outros móveis e não
@@ -189,6 +191,17 @@ glm::vec3 Cena_CorCeu();
 // alto, e o shader trata intensidade > 1.5 como luz em cone para baixo.
 std::vector<glm::vec4> Cena_LuzesLampadas();
 
+// Céu (domo com os panoramas, veja DesenharCeu em main.cpp), usado também
+// nos reflexos (lataria, vidros, pista molhada).
+struct ParametrosCeu
+{
+    glm::vec3 pesos;     // peso de cada panorama: dia, entardecer, noite (somam 1)
+    glm::vec3 giros;     // quanto cada panorama está girado (fração de volta)
+    glm::vec3 horizonte; // cor da névoa no horizonte (sRGB)
+    float     nevoa;     // 0 = céu limpo, 1 = só a cor da névoa (chuva, neblina)
+};
+ParametrosCeu Cena_ParametrosCeu();
+
 // Sentido do chão para a luz direcional atual (sol de dia, lua à noite),
 // usado no mapa de sombra (veja sombras.h).
 glm::vec3 Cena_DirecaoLuz();
@@ -240,7 +253,8 @@ struct InfoInteracao
 };
 
 // Pontos de interação (no mundo) do móvel de índice "indice".
-InfoInteracao Cena_InfoInteracao(int indice);
+// "deitar" = deitar no móvel em vez de sentar (cochilar no sofá).
+InfoInteracao Cena_InfoInteracao(int indice, bool deitar = false);
 
 // --- Colisão -----------------------------------------------------------------
 

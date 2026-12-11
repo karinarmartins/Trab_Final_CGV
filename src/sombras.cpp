@@ -28,6 +28,7 @@ static const float PROFUNDIDADE  = 200.0f;
 static GLuint g_Framebuffer = 0;
 static GLuint g_Textura     = 0;
 static int    g_Tamanho     = TAMANHO_MAPA;
+static GLint  g_FramebufferAnterior = 0; // onde a cena estava sendo desenhada (tela ou bloom)
 
 static glm::mat4 g_View(1.0f), g_Projection(1.0f);
 static float     g_TexelMetros = 0.01f; // lado de um texel no mundo
@@ -117,6 +118,7 @@ glm::mat4 Sombras_Matriz()
 
 void Sombras_ComecarPasso()
 {
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &g_FramebufferAnterior);
     glBindFramebuffer(GL_FRAMEBUFFER, g_Framebuffer);
     glViewport(0, 0, g_Tamanho, g_Tamanho);
     glClear(GL_DEPTH_BUFFER_BIT);
@@ -137,7 +139,7 @@ void Sombras_TerminarPasso(int largura, int altura)
 {
     glDisable(GL_POLYGON_OFFSET_FILL);
     glUniform1i(g_uniform_passo, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)g_FramebufferAnterior);
     glViewport(0, 0, largura, altura);
 }
 

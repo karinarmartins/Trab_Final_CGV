@@ -27,6 +27,7 @@ void UI_Comecar()
     glUniformMatrix4fv(g_projection_uniform, 1, GL_FALSE, glm::value_ptr(I));
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+    glUniform1f(glGetUniformLocation(g_GpuProgramID, "emissao_hdr"), 1.0f); // interface sem bloom
 }
 
 // A cor é passada pelo uniform "highlight" com intensidade 1 (veja MAT_UI em

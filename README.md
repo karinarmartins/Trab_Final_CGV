@@ -27,8 +27,14 @@ parada à toa também cobra seu preço: depois de uma hora do jogo sem fazer nad
 necessidades passam a cair cada vez mais rápido, até o dobro.
 
 Pra cuidar dela, clique num móvel e escolha uma ação: geladeira para comer, cama para dormir,
-vaso, pia, sofá, TV... Clicando no chão aparece a opção "Vir aqui". Comer e ver TV deixam lixo
-pela casa, que precisa ir para a lixeira e depois para a lixeira da rua.
+chuveiro para tomar banho, vaso, pia, sofá, TV... O balcão da cozinha serve para cozinhar, que
+demora mais que pegar algo na geladeira mas mata a fome de vez. No sofá dá para sentar, ler um
+livro ou tirar um cochilo. Clicando no chão aparece a opção "Vir aqui". Comer, cozinhar e ver TV
+deixam lixo pela casa, que precisa ir para a lixeira e depois para a lixeira da rua.
+
+O humor também pesa: de péssimo humor, ela se recusa a dirigir, cozinhar e mexer no lixo até
+que alguém cuide das necessidades dela. E quando a energia está quase no fim, ela anda devagar,
+mesmo no passo rápido.
 
 As moedas saem da corrida (clique no carro vermelho estacionado na rua e escolha "Dirigir") e
 das missões do painel no canto superior direito. Com elas você compra móveis na loja do modo
@@ -49,6 +55,7 @@ decoração. A última missão é deixar a casa valendo 2800 moedas.
 | F | Passo rápido: a personagem anda 1,75x mais rápido (e cansa mais) |
 | V | Paredes recortadas ou altas |
 | G | Liga/desliga as sombras do sol |
+| B | Liga/desliga o bloom (o brilho em volta das luzes) |
 | T | Velocidade do tempo: 1x, 10x ou 60x |
 | Tab | Entra/sai do modo decoração |
 | F5 | Salva a casa (móveis e moedas) em `data/casa_salva.txt` |
@@ -94,7 +101,7 @@ ou `make` e depois `make run`. No Windows também dá pra usar o `compilar.ps1`.
 vai para `bin/Linux` (ou `bin/Release`) e precisa ser rodado de dentro dessa pasta, porque os
 caminhos das texturas e dos modelos são relativos a ela (`../../data/...`).
 
-Precisa de uma placa de vídeo com OpenGL 3.3. O shader principal usa 11 unidades de textura,
+Precisa de uma placa de vídeo com OpenGL 3.3. O shader principal usa 12 unidades de textura,
 dentro do limite de 16 que o OpenGL 3.3 garante (o macOS não passa disso).
 
 
@@ -199,8 +206,53 @@ coisa na frente, menor a velocidade que ele consegue manter. Doze caixas deixam 
 km/h. Um carro destruído na frente passa do limite de aderência dos pneus: as rodas patinam e o
 carro para, até o jogador desviar para o lado.
 
+**Partículas.** Um sistema simples de partículas (`particulas.cpp`): cada uma tem posição,
+velocidade e tempo de vida, sofre gravidade e arrasto do ar e pode quicar no chão. Elas são
+desenhadas como quadrados sempre virados para a câmera (billboards), com a borda suavizada no
+fragment shader. A fumaça e o vapor são transparentes e desenhados de trás para a frente; as
+faíscas somam luz. Aparecem nas batidas da corrida (faíscas e fumaça), nos pneus patinando
+quando o carro fica preso no entulho, nos respingos da chuva, na água do chuveiro e no vapor da
+panela. As gotas viram riscos esticados na direção do movimento.
+
+**Céu na corrida e reflexos.** A corrida agora usa o mesmo domo com os panoramas de céu da casa:
+nuvens de dia, céu alaranjado no entardecer e estrelas à noite, girados para o sol pintado na
+foto bater com a direção da luz do cenário. Na chuva e na neblina o céu quase some na névoa. O
+mesmo céu aparece refletido na lataria dos carros, nos vidros e na pista molhada
+(environment mapping): o shader lê o panorama na direção refletida e mistura com o termo de
+Fresnel de Schlick, então a superfície reflete pouco vista de frente e muito vista de lado.
+
+**Bloom.** A cena é desenhada num framebuffer de ponto flutuante (que guarda cores acima do
+branco) com antisserrilhado. Depois o MSAA é resolvido, o que passa do limiar de brilho é
+separado em meia resolução, desfocado com um filtro gaussiano separável e somado de volta à
+imagem (`bloom.cpp`). As luzes (faróis, postes, janelas, lanternas) ganham uma intensidade maior
+que 1 na cena, então só elas "vazam" brilho; a interface é desenhada depois, sem bloom.
+
+**Censura no banho e no vaso.** Como no The Sims, a personagem aparece pixelizada enquanto toma
+banho ou usa o vaso. O centro do corpo dela é projetado para a tela (com as mesmas matrizes de
+projeção e de câmera), e no mesmo passo de pós-processamento do bloom os pixels dentro desse
+disco viram um mosaico: cada bloco recebe a média das cores dele. Funciona também com o bloom
+desligado.
+
 Também entraram o evento bônus da corrida, a loja de móveis com missões, o lixo, a vizinhança
 com trânsito e pássaros e o céu com panoramas de dia, entardecer e noite.
+
+
+## Organização do código
+
+| Arquivo | O que tem |
+| --- | --- |
+| `main.cpp` | Janela, laço principal, teclado e mouse, HUD |
+| `recursos.cpp` | Carregar modelos .obj, texturas e shaders (código base da disciplina) |
+| `cena.cpp`, `cenario.cpp` | A casa, os móveis, o jardim, a vizinhança, o ciclo do dia |
+| `personagem.cpp`, `esqueleto.cpp` | A personagem: ações, caminho (A*), animação esquelética |
+| `necessidades.cpp`, `missoes.cpp`, `loja.cpp` | Necessidades, relógio, missões, moedas e loja |
+| `decoracao.cpp`, `menu.cpp`, `ui.cpp` | Modo decoração, menu de ações, interface 2D |
+| `camera.cpp`, `collisions.cpp` | Câmeras (com a Bézier) e testes de intersecção |
+| `corrida.cpp`, `corrida_desenho.cpp` | Evento bônus: lógica e física / desenho e HUD |
+| `ambiente.cpp` | Trânsito na rua e pássaros em volta da casa |
+| `sombras.cpp`, `bloom.cpp`, `particulas.cpp` | Shadow mapping, bloom e partículas |
+| `salvamento.cpp` | Salvar e carregar a casa |
+| `shader_*.glsl` | Shaders: principal, céu, bloom |
 
 
 ## Limitações
@@ -227,7 +279,9 @@ O SPEC foi escrito pelos dois.
 
 ## Uso de ferramentas de IA
 Na reta final usamos o Claude Code (Anthropic) para implementar o shadow mapping, o salvamento
-da casa e a tela de fim de jogo, e para fazer um rascunho deste README, que depois revisamos.
+da casa, a tela de fim de jogo, os cenários da corrida, as partículas, os reflexos, o bloom e as
+ações novas, para reorganizar o código em mais arquivos e para fazer um rascunho deste README,
+que depois revisamos.
 
 
 ## Créditos
