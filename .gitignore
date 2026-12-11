@@ -8,3 +8,4 @@ src/teste.exe
 src/teste.cpp
 tools/__pycache__/
 tests/test_bugs
+data/casa_salva.txt

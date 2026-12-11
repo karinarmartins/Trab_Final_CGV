@@ -189,6 +189,15 @@ glm::vec3 Cena_CorCeu();
 // alto, e o shader trata intensidade > 1.5 como luz em cone para baixo.
 std::vector<glm::vec4> Cena_LuzesLampadas();
 
+// Sentido do chão para a luz direcional atual (sol de dia, lua à noite),
+// usado no mapa de sombra (veja sombras.h).
+glm::vec3 Cena_DirecaoLuz();
+
+// Passo do mapa de sombra: enquanto ligado, as paredes não são recortadas,
+// nada é escondido por tapar a vista e os discos de sombra de contato não
+// são desenhados.
+void Cena_DefinirPassoSombra(bool passo);
+
 // Sol (para o céu, veja DesenharCeu em main.cpp): elevação de -1 (meia-noite)
 // a 1 (meio-dia) e azimute (radianos, atan2(z, x) da direção do sol).
 void Cena_InfoSol(float& elevacao, float& azimute);

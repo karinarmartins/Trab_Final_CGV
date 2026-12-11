@@ -20,6 +20,10 @@ void Missoes_Inicializar();
 // Verifica as missões que dependem do estado atual (chamada todo quadro).
 void Missoes_Atualizar(float dt);
 
+// Quantas missões já foram concluídas e quantas existem (tela de fim de jogo)
+int  Missoes_Concluidas();
+int  Missoes_Total();
+
 // Eventos
 void Missoes_EventoCorrida(int moedas_coletadas);
 void Missoes_EventoCompra(TipoMovel tipo);

@@ -28,8 +28,14 @@ enum Necessidade
 void  Necessidades_Inicializar();
 
 // Avança o relógio e diminui as necessidades (baseado em delta t).
-// "andando" = personagem em movimento (gasta mais energia e conforto).
-void  Necessidades_Atualizar(float dt, bool andando);
+// "esforco" = 0 parada, 1 andando, 2 andando no passo rápido: energia e
+// conforto caem (1 + esforco) vezes mais rápido.
+// "ocioso"  = personagem parada sem fazer nada: depois de uma hora do jogo
+// assim, as necessidades começam a cair mais rápido (até o dobro).
+void  Necessidades_Atualizar(float dt, float esforco, bool ocioso);
+
+// Multiplicador atual da queda das necessidades (1 = normal, até 2 à toa)
+float Necessidades_Ritmo();
 
 float Necessidades_Valor(Necessidade n);
 void  Necessidades_Alterar(Necessidade n, float delta); // limita entre 0 e 1
@@ -47,6 +53,12 @@ void  Necessidades_BonusHumor(float bonus);
 float       Necessidades_Saude();
 bool        Necessidades_Morto();
 const char* Necessidades_CausaMorte(); // ex: "fome", "exaustao"
+
+// Tela de fim de jogo: aparece pouco depois da morte (depois da animação da
+// queda), com o tempo que a personagem sobreviveu, o recorde, as missões e
+// as moedas. N recomeça o jogo do zero (veja KeyCallback em main.cpp).
+bool        Necessidades_TelaFimDeJogo();
+void        Necessidades_DesenharFimDeJogo(GLFWwindow* window);
 
 // Hora do jogo
 int   Relogio_Dia();

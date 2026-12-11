@@ -12,6 +12,16 @@
 //   - W/S ou setas cima/baixo:       acelera / freia
 //   - Esc:                           encerra o evento (e depois volta para casa)
 //
+// Cenários: tarde de sol, entardecer, noite (faróis e postes acesos), chuva
+// (pista escorregadia), neblina e hora do rush (trânsito). A hora do relógio
+// da casa decide se a corrida é de noite ou no entardecer; de dia o clima é
+// sorteado. Na contagem regressiva, as teclas 1 a 6 trocam o cenário. Os
+// cenários difíceis pagam um bônus sobre as moedas.
+//
+// Empurrar destroços custa força: o atrito de cada objeto arrastado freia o
+// carro e o motor (de potência limitada) só mantém uma velocidade menor. Com
+// muito entulho na frente os pneus patinam e o carro para.
+//
 // O evento dura TEMPO_EVENTO segundos ou até o carro bater 3 vezes. A
 // velocidade aumenta com o tempo. No fim, o personagem ganha Diversão e um
 // bônus de Humor (maiores quanto mais moedas foram coletadas).
