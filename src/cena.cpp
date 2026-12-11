@@ -1235,19 +1235,13 @@ void Cena_Inicializar()
     g_Moveis.push_back({TELEVISAO, glm::vec3(-3.0f, 0.0f, -1.3f), PI});
     g_Moveis.push_back({LUMINARIA, glm::vec3(-5.5f, 0.0f, -3.6f), 0.0f});
 
-    // Cozinha
+    // Cozinha (a geladeira é comprada na loja)
     g_Moveis.push_back({BALCAO,    glm::vec3(-0.95f, 0.0f, -3.5f),  0.0f});
-    g_Moveis.push_back({GELADEIRA, glm::vec3( 0.42f, 0.0f, -3.65f), 0.0f});
 
-    // Quarto
-    g_Moveis.push_back({CAMA, glm::vec3(4.5f, 0.0f, -2.82f), 0.0f});
+    // Quarto: começa vazio (a cama é comprada na loja)
 
-    // Banheiro
-    g_Moveis.push_back({VASO_SANITARIO, glm::vec3(5.45f, 0.0f, 3.0f),  -PI / 2.0f});
-    g_Moveis.push_back({PIA,            glm::vec3(3.0f,  0.0f, 3.65f), PI});
-
-    // Box do chuveiro no canto do banheiro (entrada virada para o vaso)
-    g_Moveis.push_back({CHUVEIRO, glm::vec3(5.43f, 0.0f, 1.56f), 0.0f});
+    // Banheiro: só a pia (vaso sanitário e chuveiro são comprados na loja)
+    g_Moveis.push_back({PIA, glm::vec3(3.0f, 0.0f, 3.65f), PI});
 
     // Lixeira da casa, no canto da sala de jantar (de frente para a sala)
     g_Moveis.push_back({LIXEIRA, glm::vec3(-5.55f, 0.0f, 3.55f), PI / 2.0f});

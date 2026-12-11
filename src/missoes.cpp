@@ -42,7 +42,7 @@ static const float HORAS_HUMOR             = 4.0f;
 static const float LIMITE_HUMOR            = 0.7f;
 static const int   PLANTAS                 = 3;
 static const float LIMITE_ROTINA           = 0.7f;
-static const int   VALOR_CASA_SONHOS       = 2800;
+static const int   VALOR_CASA_SONHOS       = 2000;
 
 static const Missao MISSOES[NUM_MISSOES] = {
     { "Primeiro passeio",   "Clique no carro vermelho na rua, escolha Dirigir e pegue 15 moedas em uma corrida.", 50 },
@@ -51,7 +51,7 @@ static const Missao MISSOES[NUM_MISSOES] = {
     { "Cantinho verde",     "Tenha 3 vasos de planta na casa.",                                                    60 },
     { "Piloto de primeira", "Pegue 60 moedas em uma unica corrida.",                                              100 },
     { "Tudo em dia",        "Deixe Fome, Energia, Bexiga e Higiene acima de 70% ao mesmo tempo.",                  80 },
-    { "Casa dos sonhos",    "Mobilie a casa ate ela valer 2800 moedas.",                                            0 },
+    { "Casa dos sonhos",    "Mobilie a casa ate ela valer 2000 moedas.",                                            0 },
 };
 
 static int   g_Atual;            // missão atual (NUM_MISSOES = todas concluídas)

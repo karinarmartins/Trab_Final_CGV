@@ -38,7 +38,7 @@ mesmo no passo rápido.
 
 As moedas saem da corrida (clique no carro vermelho estacionado na rua e escolha "Dirigir") e
 das missões do painel no canto superior direito. Com elas você compra móveis na loja do modo
-decoração. A última missão é deixar a casa valendo 2800 moedas.
+decoração. A última missão é deixar a casa valendo 2000 moedas.
 
 ### Teclas e mouse
 
@@ -280,8 +280,8 @@ O SPEC foi escrito pelos dois.
 ## Uso de ferramentas de IA
 Na reta final usamos o Claude Code (Anthropic) para implementar o shadow mapping, o salvamento
 da casa, a tela de fim de jogo, os cenários da corrida, as partículas, os reflexos, o bloom e as
-ações novas, para reorganizar o código em mais arquivos e para fazer um rascunho deste README,
-que depois revisamos.
+ações novas, para reorganizar o código em mais arquivos e para fazer a estrutura do relatório.
+Nós realmente testamos o limite da IA durante a resolução do trabalho, mas também aprendemos a construir prompts melhores que nos levaram ao resultado desejado mais rápido. No geral, nossa experiência foi boa com poucos momentos onde a IA não conseguiu nos ajudar com alguma coisa. 
 
 
 ## Créditos
