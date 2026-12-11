@@ -12,6 +12,12 @@ Cada imagem vira um mapa de detalhe em tons de cinza, "tingível": no shader
 isso a média de cada mapa é 0.5 no espaço LINEAR (a GPU converte de sRGB), e
 o contraste é limitado para a cor do objeto continuar reconhecível.
 
+Exceção: camadas com desvio None (a pizza) ficam COLORIDAS, como na foto.
+
+Se o arquivo de um asset não estiver na pasta de entrada mas a imagem
+pronta já existir em data/textures/corrida/, ela é mantida (assim dá para
+acrescentar texturas novas sem baixar todas de novo).
+
 Todas as camadas ficam do mesmo tamanho da imagem da pista
 (estrada_3faixas.png), porque são carregadas juntas em um único texture
 array (GL_TEXTURE_2D_ARRAY). Uma imagem quadrada guardada em 376 x 512 é
@@ -44,6 +50,9 @@ TEXTURAS = {
     "casca":           ("Bark014",          0.16),  # troncos das árvores
     "folhagem":        ("Moss002",          0.16),  # copas das árvores, arbustos, cercas vivas
     "rocha":           ("Rock058",          0.14),  # pedras do jardim e da beira da estrada
+    # Lixo e comida
+    "papelao":         ("Cardboard004",     0.08),  # caixa de pizza (lixo)
+    "pizza":           ("Pizza002",         None),  # fatia de pizza na mão (colorida)
 }
 
 
@@ -57,6 +66,8 @@ def linear_para_srgb(c):
 
 def preparar(arquivo, tamanho, desvio):
     img = Image.open(arquivo).convert("RGB").resize(tamanho, Image.LANCZOS)
+    if desvio is None:
+        return img  # camada colorida
     rgb = srgb_para_linear(np.asarray(img, dtype=np.float64) / 255.0)
     lum = rgb @ np.array([0.2126, 0.7152, 0.0722])  # luminância (linear)
 
@@ -79,10 +90,13 @@ def main():
     for nome, (asset, desvio) in TEXTURAS.items():
         candidatos = [os.path.join(dp, f) for dp, _, fs in os.walk(entrada) for f in fs
                       if f.startswith(asset + "_") and f.endswith("_Color.jpg")]
+        destino = os.path.join(SAIDA, nome + ".png")
         if not candidatos:
+            if os.path.exists(destino):
+                print(f"{asset:18s}    (mantida: {os.path.relpath(destino, RAIZ)})")
+                continue
             print("FALTANDO:", asset)
             sys.exit(1)
-        destino = os.path.join(SAIDA, nome + ".png")
         preparar(candidatos[0], tamanho, desvio).save(destino, optimize=True)
         print(f"{asset:18s} -> {os.path.relpath(destino, RAIZ)}")
 

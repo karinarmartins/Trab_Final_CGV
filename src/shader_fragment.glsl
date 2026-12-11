@@ -59,6 +59,8 @@ uniform mat4 projection;
 #define MAT_CASCA          41
 #define MAT_FOLHAS         42
 #define MAT_ROCHA          43
+#define MAT_PAPELAO        44
+#define MAT_PIZZA          45
 uniform int object_id;
 
 // Cor base de MAT_LATARIA e MAT_PINTURA (carros, cones, placas...), em
@@ -148,6 +150,8 @@ uniform sampler2DArray TexturasCorrida;
 #define CAMADA_CASCA    11.0
 #define CAMADA_FOLHAS   12.0
 #define CAMADA_ROCHA    13.0
+#define CAMADA_PAPELAO  14.0
+#define CAMADA_PIZZA    15.0
 
 out vec4 color;
 
@@ -489,6 +493,32 @@ void main()
     {
         Kd = CorTingida(CAMADA_ROCHA, 0.9);
         Ks = vec3(0.05); q = 8.0; modelo = 1;
+    }
+    else if (object_id == MAT_PAPELAO)
+    {
+        Kd = CorTingida(CAMADA_PAPELAO, 0.4);
+        Ks = vec3(0.03); q = 6.0; modelo = 1;
+    }
+    else if (object_id == MAT_PIZZA)
+    {
+        // Fatia de pizza: uma placa fina (caixa) da qual o shader recorta a
+        // fatia: um triângulo com a ponta em z = -L/2 e a borda redonda em
+        // z = +L/2 (L = comprimento da caixa). A foto da pizza inteira é
+        // mapeada com a ponta no centro dela. As mordidas tiram a parte da
+        // ponta: base_color.r = fração já comida.
+        vec2  f  = position_model.xz * object_scale.xz; // metros, a partir do centro da caixa
+        float L  = object_scale.z;
+        float r  = f.y + 0.5 * L;                       // distância da ponta ao longo da fatia
+        float abertura = 0.5 * object_scale.x / L;      // tangente da meia abertura da fatia
+        float mordida  = base_color.r;
+        // Mordida com a borda ondulada (marca dos dentes)
+        float dentes = 0.015 * sin(f.x * 140.0);
+        if (length(vec2(f.x, r)) > L || abs(f.x) > r * abertura || r < mordida * L + dentes)
+            discard;
+        // Centro e raio da pizza na foto (medidos no mapa de opacidade)
+        vec2 uv = vec2(0.51, 0.50) + vec2(f.x, r) * (0.46 / L);
+        Kd = texture(TexturasCorrida, vec3(uv, CAMADA_PIZZA)).rgb;
+        Ks = vec3(0.12); q = 20.0; modelo = 1;
     }
     else if (object_id == MAT_VIDRO)
     {

@@ -38,6 +38,10 @@ Carros e objetos da corrida (data/textures/corrida/), todas do ambientCG
   casca.png           <- Bark 014            https://ambientcg.com/view?id=Bark014
   folhagem.png        <- Moss 002            https://ambientcg.com/view?id=Moss002
   rocha.png           <- Rock 058            https://ambientcg.com/view?id=Rock058
+  Lixo e comida:
+  papelao.png         <- Cardboard 004       https://ambientcg.com/view?id=Cardboard004
+  pizza.png           <- Pizza 002           https://ambientcg.com/view?id=Pizza002
+  (a pizza fica colorida, como na foto; a fatia é recortada no shader, MAT_PIZZA)
   Cada imagem foi convertida em um mapa de detalhe em tons de cinza (média 0.5, contraste
   reduzido) e redimensionada para 376 x 512 (tamanho da pista) por
   tools/preparar_texturas_corrida.py. No shader, a cor de cada objeto é multiplicada por

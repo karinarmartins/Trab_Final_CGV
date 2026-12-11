@@ -288,16 +288,14 @@ void Esqueleto_Misturar(const PoseEsqueleto& a, const PoseEsqueleto& b, float f,
 // ---------------------------------------------------------------------------
 // Desenho
 
-void Esqueleto_Desenhar(const glm::mat4& model, const PoseEsqueleto& pose,
-                        const std::vector<AjusteOsso>& ajustes, bool olhos)
+// Matrizes globais (no espaço do modelo) de todos os ossos: global = global
+// do pai * local (modelo hierárquico), com os ajustes feitos no código. O
+// osso raiz sobe a altura do salto alto.
+static void CalcularGlobais(const PoseEsqueleto& pose, const std::vector<AjusteOsso>& ajustes,
+                            std::vector<glm::mat4>& global)
 {
     size_t n = g_Ossos.size();
-    if (n == 0 || pose.t.size() != n)
-        return;
-
-    // Matrizes globais: global = global do pai * local (modelo hierárquico).
-    // O osso raiz sobe a altura do salto alto.
-    std::vector<glm::mat4> global(n);
+    global.assign(n, glm::mat4(1.0f));
     for (int i : g_Ordem)
     {
         const Osso& o = g_Ossos[i];
@@ -319,6 +317,26 @@ void Esqueleto_Desenhar(const glm::mat4& model, const PoseEsqueleto& pose,
                           * global[i];
             }
     }
+}
+
+glm::mat4 Esqueleto_MatrizOsso(const PoseEsqueleto& pose, const std::vector<AjusteOsso>& ajustes, int osso)
+{
+    if (osso < 0 || osso >= (int)g_Ossos.size() || pose.t.size() != g_Ossos.size())
+        return glm::mat4(1.0f);
+    std::vector<glm::mat4> global;
+    CalcularGlobais(pose, ajustes, global);
+    return global[osso];
+}
+
+void Esqueleto_Desenhar(const glm::mat4& model, const PoseEsqueleto& pose,
+                        const std::vector<AjusteOsso>& ajustes, bool olhos)
+{
+    size_t n = g_Ossos.size();
+    if (n == 0 || pose.t.size() != n)
+        return;
+
+    std::vector<glm::mat4> global;
+    CalcularGlobais(pose, ajustes, global);
 
     // Matriz de cada osso para o vertex shader: leva o vértice da pose de
     // repouso (bind) para a pose atual

@@ -64,6 +64,10 @@ void Esqueleto_Amostrar(int clip, float t, bool repetir, PoseEsqueleto& pose);
 // out = a misturada com b (f = 0: só a; f = 1: só b)
 void Esqueleto_Misturar(const PoseEsqueleto& a, const PoseEsqueleto& b, float f, PoseEsqueleto& out);
 
+// Matriz global (no espaço do modelo da personagem) do osso na pose dada,
+// com os ajustes. Usada para prender objetos à mão (comida, lixo).
+glm::mat4 Esqueleto_MatrizOsso(const PoseEsqueleto& pose, const std::vector<AjusteOsso>& ajustes, int osso);
+
 // Desenha todas as malhas da personagem na pose dada. olhos = false esconde
 // os olhos (piscando ou dormindo: aparecem as pálpebras pintadas na pele).
 void Esqueleto_Desenhar(const glm::mat4& model, const PoseEsqueleto& pose,

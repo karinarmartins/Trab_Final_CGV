@@ -25,6 +25,7 @@ struct ItemLoja
 
 // Catálogo, do mais barato para o mais caro
 static const ItemLoja ITENS[] = {
+    { LIXEIRA,        "Lixeira",            25, -1 },
     { VASO_PLANTA,    "Vaso de planta",     30, -1 },
     { CADEIRA,        "Cadeira",            40,  2 },
     { LUMINARIA,      "Luminaria",          60,  9 },

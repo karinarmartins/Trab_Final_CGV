@@ -22,6 +22,7 @@
 #include "cenario.h"      // casas vizinhas, árvores 3D, cercas...
 
 std::vector<Movel> g_Moveis;
+static unsigned g_VersaoCenario = 0; // muda a cada Cena_Inicializar (veja Cena_VersaoCenario)
 int  g_MovelDestacado = -1;
 bool g_DestaqueValido = true;
 
@@ -442,7 +443,7 @@ static AABB  g_CaixaTela;            // tela do aparelho de TV (no sistema do m�
 
 bool Cena_EhEnfeite(TipoMovel tipo)
 {
-    return tipo == ESTATUA || tipo == VASO_PLANTA;
+    return tipo == ESTATUA || tipo == VASO_PLANTA || tipo == LIXO;
 }
 
 // Material do jogo para cada material da Kenney
@@ -539,6 +540,8 @@ static void PrepararModelos()
     }
     g_CaixaLocal[ESTATUA] = { glm::vec3(-0.12f, 0.0f, -0.12f), glm::vec3(0.12f, 0.30f, 0.12f) };
     g_CaixaLocal[CARRO]   = { glm::vec3(-1.00f, 0.0f, -2.08f), glm::vec3(1.00f, 1.45f, 2.08f) };
+    g_CaixaLocal[LIXEIRA] = { glm::vec3(-0.22f, 0.0f, -0.22f), glm::vec3(0.22f, 0.66f, 0.22f) };
+    g_CaixaLocal[LIXO]    = { glm::vec3(-0.25f, 0.0f, -0.25f), glm::vec3(0.25f, 0.40f, 0.25f) };
 
     // Medidas usadas pela luz e pela ação de dormir
     for (const ParteModelo& p : g_Modelos[LUMINARIA][0].partes)
@@ -574,6 +577,84 @@ static glm::mat4 MatrizDoMovel(const Movel& m)
     return Matrix_Translate(m.posicao.x, m.posicao.y, m.posicao.z) * Matrix_Rotate_Y(m.rotacao_y);
 }
 
+static void CorBase(glm::vec3 c); // definida mais abaixo
+
+static void Esfera(const glm::mat4& M, int material, glm::vec3 c, glm::vec3 r)
+{
+    Cena_DesenharObjeto("the_sphere", M * Matrix_Translate(c.x, c.y, c.z) * Matrix_Scale(r.x, r.y, r.z), material);
+}
+
+// Saco de lixo preto (amarrado em cima), com a base em y = 0
+static void DesenharSaco(const glm::mat4& M, float tamanho)
+{
+    float t = tamanho;
+    CorBase(glm::vec3(0.10f, 0.10f, 0.11f));
+    Esfera(M, MAT_PLASTICO, glm::vec3(0.0f, 0.28f * t, 0.0f), glm::vec3(0.27f * t, 0.3f * t, 0.25f * t));
+    Esfera(M, MAT_PLASTICO, glm::vec3(0.0f, 0.6f * t, 0.0f), glm::vec3(0.06f * t, 0.08f * t, 0.06f * t)); // nó
+}
+
+// Lixeira da casa (com pedal). Com lixo dentro, o saco aparece dobrado na
+// borda; cheia, a tampa fica levantada e o saco transborda.
+static void DesenharLixeira(const glm::mat4& M, int lixo)
+{
+    CorBase(glm::vec3(0.72f, 0.74f, 0.76f));
+    Cena_DesenharCaixa(M, MAT_ACO, glm::vec3(-0.2f, 0.0f, -0.2f), glm::vec3(0.2f, 0.6f, 0.2f));
+    CorBase(glm::vec3(0.20f, 0.20f, 0.22f));
+    Cena_DesenharCaixa(M, MAT_PLASTICO, glm::vec3(-0.08f, 0.0f, 0.2f), glm::vec3(0.08f, 0.04f, 0.27f)); // pedal
+    if (lixo > 0)
+    {
+        CorBase(glm::vec3(0.10f, 0.10f, 0.11f));
+        Cena_DesenharCaixa(M, MAT_PLASTICO, glm::vec3(-0.212f, 0.5f, -0.212f), glm::vec3(0.212f, 0.61f, 0.212f));
+    }
+    CorBase(glm::vec3(0.25f, 0.25f, 0.27f));
+    if (lixo >= CAPACIDADE_LIXEIRA)
+    {
+        // Cheia: tampa aberta (girada para trás) e o saco saindo por cima
+        glm::mat4 T = M * Matrix_Translate(0.0f, 0.62f, -0.2f) * Matrix_Rotate_X(-1.1f);
+        Cena_DesenharCaixa(T, MAT_PLASTICO, glm::vec3(-0.21f, 0.0f, 0.0f), glm::vec3(0.21f, 0.04f, 0.42f));
+        DesenharSaco(M * Matrix_Translate(0.0f, 0.42f, 0.0f), 0.8f);
+        CorBase(glm::vec3(0.92f, 0.90f, 0.85f));
+        Esfera(M, MAT_PINTURA, glm::vec3(0.12f, 0.7f, 0.1f), glm::vec3(0.06f)); // papel amassado
+    }
+    else
+        Cena_DesenharCaixa(M, MAT_PLASTICO, glm::vec3(-0.21f, 0.6f, -0.21f), glm::vec3(0.21f, 0.65f, 0.21f));
+}
+
+// Lixo no chão. Um lixo só: caixa de pizza, lata com papel amassado ou
+// pacote de salgadinho (escolhido pela posição); vários: saco de lixo.
+static void DesenharLixo(const glm::mat4& M, int unidades, glm::vec3 posicao)
+{
+    Cena_DesenharSombra(posicao.x, posicao.z, 0.28f, 0.28f);
+    if (unidades > 1)
+    {
+        DesenharSaco(M, 1.0f);
+        return;
+    }
+    int variacao = Cena_VariacaoLixo(posicao);
+    if (variacao == 0)
+    {
+        CorBase(glm::vec3(0.80f, 0.64f, 0.45f)); // caixa de pizza de papelão
+        Cena_DesenharCaixa(M, MAT_PAPELAO, glm::vec3(-0.17f, 0.0f, -0.17f), glm::vec3(0.17f, 0.045f, 0.17f));
+        CorBase(glm::vec3(0.75f, 0.15f, 0.10f));
+        Cena_DesenharCaixa(M, MAT_PINTURA, glm::vec3(-0.08f, 0.045f, -0.08f), glm::vec3(0.08f, 0.048f, 0.08f));
+    }
+    else if (variacao == 1)
+    {
+        CorBase(glm::vec3(0.80f, 0.12f, 0.12f)); // lata deitada
+        Cena_DesenharCaixa(M * Matrix_Rotate_Y(0.6f), MAT_ACO, glm::vec3(-0.035f, 0.0f, -0.065f), glm::vec3(0.035f, 0.07f, 0.065f));
+        CorBase(glm::vec3(0.92f, 0.90f, 0.85f));
+        Esfera(M, MAT_PINTURA, glm::vec3(0.13f, 0.05f, 0.05f), glm::vec3(0.06f, 0.05f, 0.055f)); // papel amassado
+        Esfera(M, MAT_PINTURA, glm::vec3(-0.1f, 0.04f, 0.1f), glm::vec3(0.045f, 0.04f, 0.05f));
+    }
+    else
+    {
+        CorBase(glm::vec3(0.95f, 0.75f, 0.10f)); // pacote de salgadinho
+        Esfera(M, MAT_PLASTICO, glm::vec3(0.0f, 0.03f, 0.0f), glm::vec3(0.13f, 0.03f, 0.18f));
+        CorBase(glm::vec3(0.85f, 0.15f, 0.10f));
+        Esfera(M, MAT_PLASTICO, glm::vec3(0.0f, 0.045f, 0.03f), glm::vec3(0.05f, 0.02f, 0.05f));
+    }
+}
+
 static void DesenharMovel(const Movel& m, bool destacado)
 {
     glm::mat4 M = MatrizDoMovel(m);
@@ -587,6 +668,16 @@ static void DesenharMovel(const Movel& m, bool destacado)
     {
         // Modelo hierárquico do carro (veja corrida.cpp)
         Corrida_DesenharCarro(M, COR_CARRO_JOGADOR, 0.0f, 0.0f, false);
+        return;
+    }
+    if (m.tipo == LIXEIRA)
+    {
+        DesenharLixeira(M, m.lixo);
+        return;
+    }
+    if (m.tipo == LIXO)
+    {
+        DesenharLixo(M, m.lixo, m.posicao);
         return;
     }
 
@@ -714,7 +805,7 @@ bool Cena_MovelBloqueiaPorta(int indice)
 void Cena_AjustarEnfeites()
 {
     for (size_t i = 0; i < g_Moveis.size(); ++i)
-        if (Cena_EhEnfeite(g_Moveis[i].tipo))
+        if (Cena_EhEnfeite(g_Moveis[i].tipo) && g_Moveis[i].tipo != LIXO) // o lixo fica no chão
             g_Moveis[i].posicao.y = Cena_AlturaApoio(g_Moveis[i].posicao.x, g_Moveis[i].posicao.z, (int)i);
 }
 
@@ -751,6 +842,8 @@ struct Adereco
     AABB        desenho;  // tudo o que é desenhado (copa, chaminé, sombra...), para o frustum culling
 };
 static std::vector<Adereco> g_Aderecos;
+static glm::vec3 g_LixeiraRua(-4.1f, 0.0f, 9.5f); // lixeira da rua (onde o lixo é jogado fora)
+static int       g_SacosRua = 0;                  // sacos jogados fora (até 3 aparecem ao lado dela)
 
 // Caixa (no mundo) de uma caixa local [lmin, lmax] girada em torno de y e
 // transladada para "pos"
@@ -921,6 +1014,8 @@ static void ConstruirVizinhanca()
     // canteiros dos dois lados do caminho, pedras e hidrantes na calçada
     Adicionar(AD_CORREIO, -1.1f, 9.4f, 0.0f, 1.0f, 1.0f, 0.0f, glm::vec3(0.20f, 0.35f, 0.70f));
     Adicionar(AD_LIXEIRA, -4.1f, 9.5f, 0.0f);
+    g_LixeiraRua = glm::vec3(-4.1f, 0.0f, 9.5f);
+    g_SacosRua = 0;
     Adicionar(AD_BANCO,    3.6f, 8.0f, 0.0f);
     Adicionar(AD_CANTEIRO, -4.7f, 7.4f, 0.0f, 1.8f, 0.8f, 0.71f);
     Adicionar(AD_CANTEIRO, -0.3f, 7.4f, 0.0f, 1.8f, 0.8f, 0.43f);
@@ -990,6 +1085,74 @@ static void DesenharVizinhanca()
             case AD_CANTEIRO: Cenario_Canteiro(M, ad.a, ad.b, ad.semente); break;
         }
     }
+
+    // Sacos de lixo que o personagem jogou fora, ao lado da lixeira da rua
+    for (int i = 0; i < std::min(g_SacosRua, 3); ++i)
+    {
+        glm::vec3 p = g_LixeiraRua + glm::vec3(0.55f + 0.42f * i, 0.0f, 0.05f * (i % 2));
+        DesenharSaco(Matrix_Translate(p.x, 0.0f, p.z) * Matrix_Rotate_Y(0.7f * i), 0.9f);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lixo
+
+int Cena_CriarLixo(glm::vec3 perto, int unidades)
+{
+    static int contador = 0;
+    ++contador;
+    perto.y = 0.0f;
+    bool dentro = Cena_Comodo(perto) != 0;
+    for (float r = 0.0f; r <= 2.5f; r += 0.25f)
+    {
+        int n = (r == 0.0f) ? 1 : 12;
+        for (int k = 0; k < n; ++k)
+        {
+            float a = 2.0f * PI * (k + 0.37f * contador) / n;
+            glm::vec3 p = perto + glm::vec3(r * std::cos(a), 0.0f, r * std::sin(a));
+            // No mesmo cômodo (ou fora da casa, se começou fora), fora da
+            // rua, longe de paredes e móveis e de outro lixo
+            if (Cena_Comodo(p) != Cena_Comodo(perto)) continue;
+            if (!dentro && p.z > 11.4f && p.z < 17.8f) continue;
+            if (Cena_EsferaColide(glm::vec3(p.x, 0.3f, p.z), 0.28f, -1)) continue;
+            bool perto_de_lixo = false;
+            for (const Movel& m : g_Moveis)
+                if (m.tipo == LIXO && glm::length(m.posicao - p) < 0.5f) perto_de_lixo = true;
+            if (perto_de_lixo) continue;
+
+            Movel m = { LIXO, p, 1.3f * contador };
+            m.lixo = std::max(1, unidades);
+            g_Moveis.push_back(m);
+            return (int)g_Moveis.size() - 1;
+        }
+    }
+    return -1; // sem lugar livre
+}
+
+int Cena_VariacaoLixo(glm::vec3 posicao)
+{
+    float h = std::sin(posicao.x * 12.9898f + posicao.z * 78.233f) * 43758.5453f;
+    return (int)((h - std::floor(h)) * 3.0f) % 3;
+}
+
+int Cena_LixoNoChao()
+{
+    int n = 0;
+    for (const Movel& m : g_Moveis)
+        if (m.tipo == LIXO)
+            n += std::max(1, m.lixo);
+    return n;
+}
+
+void Cena_PontoLixeiraRua(glm::vec3& ponto, float& rotacao)
+{
+    ponto = g_LixeiraRua + glm::vec3(0.0f, 0.0f, 0.75f); // na calçada, na frente dela
+    rotacao = PI;                                        // olhando para ela (-z)
+}
+
+void Cena_SacoNaLixeiraRua()
+{
+    ++g_SacosRua;
 }
 
 // ---------------------------------------------------------------------------
@@ -999,6 +1162,7 @@ void Cena_Inicializar()
     ConstruirCasa();
     ConstruirJardim();
     ConstruirVizinhanca();
+    ++g_VersaoCenario; // obstáculos fixos novos (cache do cálculo de caminho)
     PrepararModelos();
     g_TempoCena = 0.0f;
 
@@ -1030,6 +1194,9 @@ void Cena_Inicializar()
     // Banheiro
     g_Moveis.push_back({VASO_SANITARIO, glm::vec3(5.45f, 0.0f, 3.0f),  -PI / 2.0f});
     g_Moveis.push_back({PIA,            glm::vec3(3.0f,  0.0f, 3.65f), PI});
+
+    // Lixeira da casa, no canto da sala de jantar (de frente para a sala)
+    g_Moveis.push_back({LIXEIRA, glm::vec3(-5.55f, 0.0f, 3.55f), PI / 2.0f});
 
     // Carro estacionado na rua, na faixa perto da calçada, de frente para +x.
     // A porta do motorista (lado +x do modelo) fica virada para a casa.
@@ -1308,6 +1475,10 @@ InfoInteracao Cena_InfoInteracao(int indice)
             pose = glm::vec3(0.0f, g_AlturaColchao, frente - 0.3f); rot = 0.0f; break;
         case CARRO: // em pé, ao lado da porta do motorista
             aprox = pose = glm::vec3(1.35f, 0.0f, 0.3f); rot = -PI / 2.0f; break;
+        case LIXO: // perto o bastante para alcançar o chão agachando; "pose" = o lixo
+            aprox = glm::vec3(0.0f, 0.0f, 0.42f); pose = glm::vec3(0.0f); break;
+        case LIXEIRA: // ao alcance do braço
+            aprox = glm::vec3(0.0f, 0.0f, 0.55f); pose = glm::vec3(0.0f); break;
         default: break;
     }
 
@@ -1349,14 +1520,63 @@ AABB Cena_AABBDoMovel(const Movel& m)
     return res;
 }
 
+unsigned Cena_VersaoCenario() { return g_VersaoCenario; }
+
 bool Cena_EsferaColide(glm::vec3 centro, float raio, int ignorar)
 {
-    for (const PecaCasa& p : g_PecasCasa)
-        if (p.solida && Intersecao_Esfera_AABB(centro, raio, p.caixa))
-            return true;
+    return Cena_EsferaColideFixos(centro, raio) || Cena_EsferaColideMoveis(centro, raio, ignorar);
+}
+
+// Caixas dos móveis (e portas travadas) guardadas durante o cálculo de caminho
+struct CaixaCache { AABB caixa; int indice; }; // indice = -1: porta travada
+static std::vector<CaixaCache> g_CacheColisao;
+static bool g_UsarCacheColisao = false;
+
+void Cena_ComecarCacheColisao()
+{
+    g_CacheColisao.clear();
+    for (int i = 0; i < (int)g_Portas.size(); ++i)
+        if (Cena_PortaTravada(i))
+            g_CacheColisao.push_back({ VaoDaPorta(g_Portas[i], 0.1f), -1 });
+    for (size_t i = 0; i < g_Moveis.size(); ++i)
+        if (!Cena_EhEnfeite(g_Moveis[i].tipo))
+            g_CacheColisao.push_back({ Cena_AABBDoMovel(g_Moveis[i]), (int)i });
+    g_UsarCacheColisao = true;
+}
+
+void Cena_TerminarCacheColisao()
+{
+    g_UsarCacheColisao = false;
+}
+
+bool Cena_EsferaColideMoveis(glm::vec3 centro, float raio, int ignorar)
+{
+    if (g_UsarCacheColisao)
+    {
+        for (const CaixaCache& c : g_CacheColisao)
+            if (c.indice != ignorar && Intersecao_Esfera_AABB(centro, raio, c.caixa))
+                return true;
+        return false;
+    }
 
     for (int i = 0; i < (int)g_Portas.size(); ++i)
         if (Cena_PortaTravada(i) && Intersecao_Esfera_AABB(centro, raio, VaoDaPorta(g_Portas[i], 0.1f)))
+            return true;
+
+    for (size_t i = 0; i < g_Moveis.size(); ++i)
+    {
+        if ((int)i == ignorar || Cena_EhEnfeite(g_Moveis[i].tipo))
+            continue;
+        if (Intersecao_Esfera_AABB(centro, raio, Cena_AABBDoMovel(g_Moveis[i])))
+            return true;
+    }
+    return false;
+}
+
+bool Cena_EsferaColideFixos(glm::vec3 centro, float raio)
+{
+    for (const PecaCasa& p : g_PecasCasa)
+        if (p.solida && Intersecao_Esfera_AABB(centro, raio, p.caixa))
             return true;
 
     for (const Poste& p : g_Postes)
@@ -1375,14 +1595,6 @@ bool Cena_EsferaColide(glm::vec3 centro, float raio, int ignorar)
         AABB base = { p.posicao - glm::vec3(p.raio_colisao, 0.0f, p.raio_colisao),
                       p.posicao + glm::vec3(p.raio_colisao, p.altura, p.raio_colisao) };
         if (Intersecao_Esfera_AABB(centro, raio, base))
-            return true;
-    }
-
-    for (size_t i = 0; i < g_Moveis.size(); ++i)
-    {
-        if ((int)i == ignorar || Cena_EhEnfeite(g_Moveis[i].tipo))
-            continue;
-        if (Intersecao_Esfera_AABB(centro, raio, Cena_AABBDoMovel(g_Moveis[i])))
             return true;
     }
     return false;

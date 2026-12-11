@@ -31,6 +31,8 @@ enum TipoMovel
     TELEVISAO,
     VASO_PLANTA, // enfeite em cima da mesa
     CARRO,       // carro do personagem, estacionado na rua (evento bônus)
+    LIXEIRA,     // lixeira da casa (guarda até CAPACIDADE_LIXEIRA lixos)
+    LIXO,        // lixo no chão (embalagem, saco...): gerado ao comer e ver TV
     NUM_TIPOS_MOVEL
 };
 
@@ -43,7 +45,11 @@ struct Movel
     // {tipo, posicao, rotacao_y}: luminária nova acesa, TV nova desligada.
     bool      desligado; // luminária apagada
     bool      tv_ligada; // televisão ligada
+    int       lixo;      // LIXEIRA: lixos dentro dela; LIXO: quantos lixos são (saco = vários)
 };
+
+// Lixos que cabem na lixeira da casa antes de ela encher
+static const int CAPACIDADE_LIXEIRA = 4;
 
 // Materiais. DEVEM ter os mesmos valores dos #define em shader_vertex.glsl e
 // shader_fragment.glsl.
@@ -97,11 +103,33 @@ enum Material
     MAT_CASCA          = 41, // tronco das árvores
     MAT_FOLHAS         = 42, // copas, arbustos e cercas vivas
     MAT_ROCHA          = 43, // pedras
+    MAT_PAPELAO        = 44, // caixa de pizza (lixo), tingido por base_color
+    MAT_PIZZA          = 45, // fatia de pizza (foto colorida; base_color.r = quanto já foi comido)
 };
 
 // Enfeites (estátua, vaso de planta) ficam em cima de outros móveis e não
-// são obstáculos.
+// são obstáculos. O lixo no chão também não é obstáculo (conta como enfeite
+// para colisão e posicionamento), mas fica sempre no chão.
 bool Cena_EhEnfeite(TipoMovel tipo);
+
+// --- Lixo ---------------------------------------------------------------------
+// Cria um lixo no chão (dentro da casa, num lugar livre perto de "perto").
+// "unidades" > 1 = saco de lixo cheio. Retorna o índice em g_Moveis ou -1.
+int Cena_CriarLixo(glm::vec3 perto, int unidades);
+
+// Quantos lixos há no chão da casa (somando as unidades)
+int Cena_LixoNoChao();
+
+// Qual lixo é (0 = caixa de pizza, 1 = lata com papel, 2 = pacote de
+// salgadinho), escolhido pela posição onde ele foi criado
+int Cena_VariacaoLixo(glm::vec3 posicao);
+
+// Lixeira da rua (na frente da casa), onde o lixo é jogado fora: ponto onde
+// o personagem fica e a direção em que ele olha para ela
+void Cena_PontoLixeiraRua(glm::vec3& ponto, float& rotacao);
+
+// Um saco foi jogado na lixeira da rua (aparece ao lado dela)
+void Cena_SacoNaLixeiraRua();
 
 // Lista de todos os móveis da casa. Pode ser alterada em tempo de execução.
 extern std::vector<Movel> g_Moveis;
@@ -212,6 +240,22 @@ AABB Cena_AABBDoMovel(const Movel& m);
 // true se a esfera colide com alguma parede, planta ou móvel. O móvel de
 // índice "ignorar" (ou -1) não é testado. Estátuas não contam como obstáculo.
 bool Cena_EsferaColide(glm::vec3 centro, float raio, int ignorar);
+
+// As duas partes de Cena_EsferaColide: obstáculos fixos (paredes, árvores,
+// postes, vizinhança), que nunca mudam depois de Cena_Inicializar, e os que
+// mudam (móveis e portas travadas). O cálculo de caminho guarda o resultado
+// dos fixos entre um cálculo e outro.
+bool Cena_EsferaColideFixos(glm::vec3 centro, float raio);
+bool Cena_EsferaColideMoveis(glm::vec3 centro, float raio, int ignorar);
+
+// Muda a cada Cena_Inicializar (os obstáculos fixos foram montados de novo)
+unsigned Cena_VersaoCenario();
+
+// Entre Comecar e Terminar, as caixas dos móveis ficam guardadas (nada se
+// move nesse intervalo): usado durante o cálculo de caminho, que testa
+// milhares de pontos.
+void Cena_ComecarCacheColisao();
+void Cena_TerminarCacheColisao();
 
 // true se o móvel de índice "indice" pode ficar onde está: dentro da casa e
 // sem sobrepor paredes nem outros móveis.

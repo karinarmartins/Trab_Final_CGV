@@ -14,6 +14,8 @@
 #include "matrices.h"
 #include "esqueleto.h"
 #include "ui.h"
+#include "decoracao.h" // índices dos móveis quando um lixo é recolhido
+#include "menu.h"
 #include <GLFW/glfw3.h> // glfwGetTime (piscar dos olhos e transições)
 
 Personagem g_Personagem;
@@ -59,6 +61,10 @@ static DadosAcao Dados(Acao a)
         case ACAO_LIGAR_TV:    return { "Mexendo na TV",       POSE_EM_PE,    0.9f, -1,       0.0f  };
         case ACAO_LIGAR_LUZ:   return { "Mexendo na luz",      POSE_EM_PE,    0.9f, -1,       0.0f  };
         case ACAO_DIRIGIR:     return { "Dirigindo",           POSE_EM_PE,    0.0f, -1,       0.0f  };
+        case ACAO_RECOLHER_LIXO:    return { "Recolhendo o lixo",         POSE_EM_PE, 1.8f, -1, 0.0f };
+        case ACAO_JOGAR_NA_LIXEIRA: return { "Jogando o lixo na lixeira", POSE_EM_PE, 1.3f, -1, 0.0f };
+        case ACAO_LEVAR_LIXO_FORA:  return { "Tirando o saco de lixo",    POSE_EM_PE, 1.5f, -1, 0.0f };
+        case ACAO_JOGAR_FORA:       return { "Jogando o lixo fora",       POSE_EM_PE, 1.3f, -1, 0.0f };
         default:               return { "",                    POSE_EM_PE,    0.0f, -1,       0.0f  };
     }
 }
@@ -79,6 +85,11 @@ std::vector<Acao> Personagem_AcoesDoMovel(int movel)
         case TELEVISAO:      acoes.push_back(ACAO_LIGAR_TV);   break;
         case LUMINARIA:      acoes.push_back(ACAO_LIGAR_LUZ);  break;
         case CARRO:          acoes.push_back(ACAO_DIRIGIR);    break;
+        case LIXO:           acoes.push_back(ACAO_RECOLHER_LIXO); break;
+        case LIXEIRA: // só dá para levar para fora se tem lixo dentro
+            if (g_Moveis[movel].lixo > 0)
+                acoes.push_back(ACAO_LEVAR_LIXO_FORA);
+            break;
         case SOFA:
             acoes.push_back(ACAO_SENTAR);
             for (const Movel& m : g_Moveis)
@@ -122,6 +133,12 @@ std::string Personagem_NomeAcao(Acao acao, int movel)
             if (!tem_movel) return "Acender/apagar luz";
             return g_Moveis[movel].desligado ? "Acender luz" : "Apagar luz";
         case ACAO_DIRIGIR:     return "Dirigir (evento bonus)";
+        case ACAO_RECOLHER_LIXO:    return "Recolher lixo";
+        case ACAO_JOGAR_NA_LIXEIRA: return "Jogar na lixeira";
+        case ACAO_LEVAR_LIXO_FORA:
+            if (tem_movel && g_Moveis[movel].lixo >= CAPACIDADE_LIXEIRA) return "Levar o lixo para fora (cheia)";
+            return "Levar o lixo para fora";
+        case ACAO_JOGAR_FORA:       return "Jogar o lixo fora";
     }
     return "";
 }
@@ -148,11 +165,14 @@ std::string Personagem_Atividade()
 
 static bool Colide(glm::vec3 p);
 
-static const float GRADE_X0  = -14.0f;
-static const float GRADE_Z0  = -12.0f;
+// A grade cobre a casa e toda a vizinhança (x de -40 a 40, z de -36 a 40),
+// para o personagem achar caminho até qualquer lugar do terreno. As células
+// só são testadas quando o A* chega nelas.
+static const float GRADE_X0  = -40.0f;
+static const float GRADE_Z0  = -36.0f;
 static const float CELULA    = 0.25f;
-static const int   GRADE_NX  = 112; // 28 m
-static const int   GRADE_NZ  = 104; // 26 m
+static const int   GRADE_NX  = 320; // 80 m
+static const int   GRADE_NZ  = 304; // 76 m
 
 static glm::vec3 CentroCelula(int i, int j)
 {
@@ -217,10 +237,19 @@ static bool PontoLivreProximo(glm::vec3 p, float alcance, glm::vec3& livre)
     return false;
 }
 
+static void MontarRotaAStar(glm::vec3 de, glm::vec3 para);
+
 static void MontarRota(glm::vec3 de, glm::vec3 para)
 {
     g_Rota.clear();
-    Cena_AtualizarPortas(); // portas travadas por móveis bloqueiam o caminho
+    Cena_AtualizarPortas();     // portas travadas por móveis bloqueiam o caminho
+    Cena_ComecarCacheColisao(); // nada se move durante o cálculo
+    MontarRotaAStar(de, para);
+    Cena_TerminarCacheColisao();
+}
+
+static void MontarRotaAStar(glm::vec3 de, glm::vec3 para)
+{
     para.y = 0.0f;
 
     int si, sj, gi, gj;
@@ -231,12 +260,26 @@ static void MontarRota(glm::vec3 de, glm::vec3 para)
     }
 
     // Ocupação das células, calculada só quando necessária
-    // (0 = não testada, 1 = livre, 2 = bloqueada)
+    // (0 = não testada, 1 = livre, 2 = bloqueada). Os obstáculos fixos
+    // (paredes, vizinhança...) ficam guardados entre um cálculo e outro; os
+    // móveis e as portas, que mudam, são testados a cada cálculo.
+    static std::vector<char> fixos;
+    static unsigned versao_fixos = ~0u;
+    if (versao_fixos != Cena_VersaoCenario() || fixos.size() != (size_t)(GRADE_NX * GRADE_NZ))
+    {
+        fixos.assign(GRADE_NX * GRADE_NZ, 0);
+        versao_fixos = Cena_VersaoCenario();
+    }
     std::vector<char> ocupacao(GRADE_NX * GRADE_NZ, 0);
     auto livre = [&](int i, int j) {
         if (i < 0 || i >= GRADE_NX || j < 0 || j >= GRADE_NZ) return false;
-        char& o = ocupacao[j * GRADE_NX + i];
-        if (o == 0) o = Colide(CentroCelula(i, j)) ? 2 : 1;
+        int c = j * GRADE_NX + i;
+        glm::vec3 p = CentroCelula(i, j);
+        glm::vec3 centro(p.x, ALTURA_COLISAO, p.z);
+        if (fixos[c] == 0) fixos[c] = Cena_EsferaColideFixos(centro, RAIO_COLISAO) ? 2 : 1;
+        if (fixos[c] == 2) return false;
+        char& o = ocupacao[c];
+        if (o == 0) o = Cena_EsferaColideMoveis(centro, RAIO_COLISAO, -1) ? 2 : 1;
         return o == 1;
     };
 
@@ -317,18 +360,19 @@ static void MontarRota(glm::vec3 de, glm::vec3 para)
     if (destino_exato && !pontos.empty())
         pontos.back() = para;
 
-    // Estica o caminho: de cada ponto, pula direto para o ponto mais distante
-    // que pode ser alcançado em linha reta
+    // Estica o caminho: de cada ponto, avança enquanto a linha reta até o
+    // próximo ponto continua livre, e só marca um ponto da rota onde ela
+    // bate em algo (custo linear no tamanho do caminho)
     glm::vec3 atual = de;
     size_t k = 0;
     while (k < pontos.size())
     {
-        size_t mais_longe = k;
-        for (size_t m = pontos.size() - 1; m > k; --m)
-            if (TrechoLivre(atual, pontos[m])) { mais_longe = m; break; }
-        g_Rota.push_back(pontos[mais_longe]);
-        atual = pontos[mais_longe];
-        k = mais_longe + 1;
+        size_t m = k;
+        while (m + 1 < pontos.size() && TrechoLivre(atual, pontos[m + 1]))
+            ++m;
+        g_Rota.push_back(pontos[m]);
+        atual = pontos[m];
+        k = m + 1;
     }
 }
 
@@ -350,13 +394,32 @@ void Personagem_Inicializar()
     P.tempo_acao    = 0.0f;
     P.pose          = 0.0f;
     P.tempo_morte   = 0.0f;
+    P.carregando_lixo = 0;
+    P.lixo_na_mao     = 0;
     g_Rota.clear();
 }
 
-// Sai imediatamente da ação atual (usado quando chega um comando novo)
-static void InterromperAcao()
+// Lixo gerado pelas ações: comer deixa uma embalagem; assistir TV deixa um
+// saco de pipoca a cada duas sessões. Chamada quando a ação termina (ou é
+// interrompida), se ela durou o suficiente.
+static void GerarLixoDaAcao()
+{
+    static int sessoes_tv = 0;
+    Personagem& P = g_Personagem;
+    if (P.acao == ACAO_COMER && P.tempo_acao > 2.0f)
+        Cena_CriarLixo(P.info.aproximacao, 1);
+    else if (P.acao == ACAO_ASSISTIR_TV && P.tempo_acao > 8.0f && (++sessoes_tv % 2) == 0)
+        Cena_CriarLixo(P.info.aproximacao, 1);
+}
+
+// Sai imediatamente da ação atual (usado quando chega um comando novo).
+// largar_lixo: se estava levando lixo, larga no chão (vira lixo para
+// recolher de novo). As etapas automáticas do lixo não largam.
+static void InterromperAcao(bool largar_lixo = true)
 {
     Personagem& P = g_Personagem;
+    if (P.estado == EST_USANDO)
+        GerarLixoDaAcao();
     if (P.estado != EST_LIVRE)
     {
         P.posicao = P.info.aproximacao;
@@ -364,6 +427,11 @@ static void InterromperAcao()
         P.estado  = EST_LIVRE;
     }
     P.acao_pendente = false;
+    if (largar_lixo && P.carregando_lixo > 0)
+    {
+        Cena_CriarLixo(P.posicao, P.carregando_lixo);
+        P.carregando_lixo = 0;
+    }
 }
 
 void Personagem_DefinirDestino(glm::vec3 destino)
@@ -375,26 +443,84 @@ void Personagem_DefinirDestino(glm::vec3 destino)
     MontarRota(g_Personagem.posicao, destino);
 }
 
+// Anda até o ponto de uso "info" e então faz a ação (sem interromper nada)
+static void IrFazer(Acao acao, int movel, const InfoInteracao& info)
+{
+    Personagem& P = g_Personagem;
+    P.acao          = acao;
+    P.movel         = movel;
+    P.info          = info;
+    // Ponto de uso ocupado (ex: cadeira virada para a mesa: a frente dela
+    // fica dentro da mesa): usa o ponto livre mais perto do ASSENTO (ao lado
+    // da cadeira), e não o mais perto do ponto bloqueado (que poderia ser do
+    // outro lado da mesa)
+    glm::vec3 livre;
+    if (Colide(P.info.aproximacao))
+    {
+        glm::vec3 assento(P.info.pose.x, 0.0f, P.info.pose.z);
+        if (PontoLivreProximo(assento, 1.5f, livre) || PontoLivreProximo(P.info.aproximacao, 0.8f, livre))
+            P.info.aproximacao = livre;
+    }
+    P.acao_pendente = true;
+    P.destino       = P.info.aproximacao;
+    P.tem_destino   = true;
+    g_Replanejamentos = 0;
+    MontarRota(P.posicao, P.destino);
+}
+
+// Leva o lixo que está na mão até a lixeira da rua
+static void IrJogarFora()
+{
+    InfoInteracao info;
+    Cena_PontoLixeiraRua(info.aproximacao, info.rotacao);
+    info.pose = info.aproximacao;
+    IrFazer(ACAO_JOGAR_FORA, -1, info);
+}
+
+// Lixeira da casa mais próxima com espaço para "lixos", ou -1
+static int LixeiraComEspaco(int lixos)
+{
+    int melhor = -1;
+    float melhor_d = 1e30f;
+    for (size_t i = 0; i < g_Moveis.size(); ++i)
+        if (g_Moveis[i].tipo == LIXEIRA && g_Moveis[i].lixo + lixos <= CAPACIDADE_LIXEIRA)
+        {
+            float d = glm::length(g_Moveis[i].posicao - g_Personagem.posicao);
+            if (d < melhor_d) { melhor_d = d; melhor = (int)i; }
+        }
+    return melhor;
+}
+
+// Próxima etapa do lixo, quando uma etapa termina com lixo na mão:
+// recolheu um lixo -> lixeira da casa (se tiver espaço); senão, ou se é um
+// saco cheio -> lixeira da rua
+static void ContinuarLixo()
+{
+    Personagem& P = g_Personagem;
+    if (P.carregando_lixo <= 0)
+        return;
+    if (P.acao == ACAO_RECOLHER_LIXO && P.carregando_lixo == 1)
+    {
+        int lixeira = LixeiraComEspaco(1);
+        if (lixeira >= 0)
+        {
+            IrFazer(ACAO_JOGAR_NA_LIXEIRA, lixeira, Cena_InfoInteracao(lixeira));
+            return;
+        }
+        UI_Aviso("Lixeira cheia (ou nenhuma em casa): levando o lixo para fora", false);
+    }
+    IrJogarFora();
+}
+
 void Personagem_IniciarAcao(Acao acao, int movel)
 {
     if (movel < 0 || movel >= (int)g_Moveis.size())
         return;
 
     InterromperAcao();
-    Personagem& P = g_Personagem;
-    P.acao          = acao;
-    P.movel         = movel;
-    P.info          = Cena_InfoInteracao(movel);
     // Se o ponto de uso está ocupado (ex: cadeira encostada na mesa), o
-    // personagem usa o ponto livre mais próximo dele (no mesmo cômodo)
-    glm::vec3 livre;
-    if (PontoLivreProximo(P.info.aproximacao, 0.8f, livre))
-        P.info.aproximacao = livre;
-    P.acao_pendente = true;
-    P.destino       = P.info.aproximacao;
-    P.tem_destino   = true;
-    g_Replanejamentos = 0;
-    MontarRota(P.posicao, P.destino);
+    // personagem usa o ponto livre mais próximo dele (veja IrFazer)
+    IrFazer(acao, movel, Cena_InfoInteracao(movel));
 }
 
 void Personagem_MovelMovido(int indice)
@@ -463,6 +589,58 @@ static float DiferencaAngulo(float de, float para)
     return d - PI;
 }
 
+// Lixo: o efeito de cada etapa acontece no meio da animação, quando a mão
+// chega no lixo ou na lixeira (e não no começo da ação). Se a ação for
+// interrompida antes, nada acontece.
+static bool g_EfeitoLixoFeito = false;
+
+static bool EhAcaoDeLixo(Acao a)
+{
+    return a == ACAO_RECOLHER_LIXO || a == ACAO_JOGAR_NA_LIXEIRA || a == ACAO_LEVAR_LIXO_FORA || a == ACAO_JOGAR_FORA;
+}
+
+static void EfeitoLixo()
+{
+    Personagem& P = g_Personagem;
+    bool valido = (P.movel >= 0 && P.movel < (int)g_Moveis.size());
+    if (valido && P.acao == ACAO_RECOLHER_LIXO && g_Moveis[P.movel].tipo == LIXO)
+    {
+        // Pega o lixo do chão (ele sai da lista de móveis; os índices
+        // guardados em outros módulos são ajustados)
+        int indice = P.movel;
+        P.lixo_na_mao = Cena_VariacaoLixo(g_Moveis[indice].posicao);
+        P.carregando_lixo += std::max(1, g_Moveis[indice].lixo);
+        g_Moveis.erase(g_Moveis.begin() + indice);
+        P.movel = -1;
+        Decoracao_MovelRemovido(indice);
+        Menu_Fechar();
+    }
+    if (valido && P.acao == ACAO_JOGAR_NA_LIXEIRA && g_Moveis[P.movel].tipo == LIXEIRA && P.carregando_lixo > 0)
+    {
+        Movel& lixeira = g_Moveis[P.movel];
+        if (lixeira.lixo + P.carregando_lixo <= CAPACIDADE_LIXEIRA)
+        {
+            lixeira.lixo += P.carregando_lixo;
+            P.carregando_lixo = 0;
+            if (lixeira.lixo >= CAPACIDADE_LIXEIRA)
+                UI_Aviso("A lixeira encheu: leve o lixo para fora", false);
+        }
+        // (encheu enquanto ela vinha: ContinuarLixo leva para a rua)
+    }
+    if (valido && P.acao == ACAO_LEVAR_LIXO_FORA && g_Moveis[P.movel].tipo == LIXEIRA)
+    {
+        P.carregando_lixo += g_Moveis[P.movel].lixo;
+        g_Moveis[P.movel].lixo = 0;
+    }
+    if (P.acao == ACAO_JOGAR_FORA && P.carregando_lixo > 0)
+    {
+        P.carregando_lixo = 0;
+        Cena_SacoNaLixeiraRua();
+        Necessidades_Alterar(HIGIENE, 0.05f);
+        UI_Aviso("Lixo jogado fora!", true);
+    }
+}
+
 static void ComecarAcao()
 {
     Personagem& P = g_Personagem;
@@ -492,6 +670,9 @@ static void ComecarAcao()
         int tv = TVMaisProxima(P.movel); // liga a TV que fica de frente para o sofá
         if (tv >= 0) g_Moveis[tv].tv_ligada = true;
     }
+
+    g_EfeitoLixoFeito = false; // o efeito acontece no meio da animação (EfeitoLixo)
+
 }
 
 static void AtualizarAcao(float dt, bool interromper)
@@ -502,6 +683,11 @@ static void AtualizarAcao(float dt, bool interromper)
     if (P.estado == EST_USANDO)
     {
         P.tempo_acao += dt;
+        if (EhAcaoDeLixo(P.acao) && !g_EfeitoLixoFeito && P.tempo_acao >= 0.5f * d.duracao)
+        {
+            g_EfeitoLixoFeito = true;
+            EfeitoLixo();
+        }
         // Sentar: a pose acompanha a animação de sentar (Sitting_Enter);
         // nas outras ações entra na pose em ~0.3 s
         if (d.pose == POSE_SENTADO)
@@ -526,7 +712,10 @@ static void AtualizarAcao(float dt, bool interromper)
         // levanta quando o jogador manda fazer outra coisa (InterromperAcao)
         bool continua = (P.acao == ACAO_SENTAR || P.acao == ACAO_ASSISTIR_TV);
         if (interromper || (!continua && (P.tempo_acao >= d.duracao || (cheia && P.tempo_acao > 4.0f))))
+        {
             P.estado = EST_TERMINANDO;
+            GerarLixoDaAcao();
+        }
     }
     else if (P.estado == EST_TERMINANDO)
     {
@@ -534,7 +723,10 @@ static void AtualizarAcao(float dt, bool interromper)
         float rapidez = (d.pose == POSE_SENTADO) ? 1.0f / Esqueleto_Duracao(Esqueleto_Clip("Sitting_Exit")) : 3.0f;
         P.pose = std::max(0.0f, P.pose - rapidez * dt);
         if (P.pose <= 0.0f)
+        {
             P.estado = EST_LIVRE;
+            ContinuarLixo(); // se está com lixo na mão, segue para a próxima etapa
+        }
     }
 }
 
@@ -554,6 +746,19 @@ void Personagem_Atualizar(float dt)
         P.tempo_morte += dt;
         P.balanco = 0.0f;
         return;
+    }
+
+    // Lixo no chão deixa a casa suja: a Higiene cai mais rápido (por minuto
+    // do jogo, por lixo). Com 3 ou mais, um aviso.
+    {
+        static bool avisou = false;
+        int lixo = Cena_LixoNoChao();
+        float minutos = dt * (float)Relogio_Velocidade();
+        if (lixo > 0)
+            Necessidades_Alterar(HIGIENE, -0.0005f * (float)lixo * minutos);
+        if (lixo >= 3 && !avisou)
+            UI_Aviso("A casa esta suja: recolha o lixo!", false);
+        avisou = (lixo >= 3);
     }
 
     // Durante uma ação o personagem não anda (um novo comando pelo mouse
@@ -754,8 +959,34 @@ void Personagem_Desenhar()
             glm::vec4 atras = Matrix_Rotate_Y(P.info.rotacao) * glm::vec4(0.0f, 0.0f, -M.assento_z, 0.0f);
             alvo = glm::vec3(P.info.pose.x + atras.x, P.info.pose.y - M.assento_y, P.info.pose.z + atras.z);
         }
+        else if (d.pose == POSE_EM_PE)
+            alvo = P.info.aproximacao; // em pé: fica onde chegou ("pose" é o objeto)
         base = glm::mix(P.info.aproximacao, alvo, s);
     }
+
+    // ---- Animações das ações do lixo (feitas no código, sobre a pose
+    // parada): "env" vai de 0 a 1 e volta a 0 ao longo da ação
+    float u   = (em_acao && d.duracao > 0.0f) ? glm::clamp(P.tempo_acao / d.duracao, 0.0f, 1.0f) : 0.0f;
+    float env = (P.estado == EST_USANDO && !morto) ? std::sin(PI * u) : 0.0f;
+    float agacha = 0.0f, tronco = 0.0f, braco = 0.0f, antebraco = 0.0f, pescoco = 0.0f;
+    if (em_acao && !morto)
+        switch (P.acao)
+        {
+            case ACAO_RECOLHER_LIXO: // agacha e estica o braço até o chão
+                agacha = env; tronco = 0.6f * env; braco = -0.6f * env; antebraco = -0.15f * env; pescoco = 0.3f * env; break;
+            case ACAO_JOGAR_NA_LIXEIRA:
+            case ACAO_LEVAR_LIXO_FORA: // lixeira baixa: dobra um pouco e estica o braço
+                agacha = 0.35f * env; tronco = 0.45f * env; braco = -0.8f * env; antebraco = -0.2f * env; pescoco = 0.2f * env; break;
+            case ACAO_JOGAR_FORA: // lixeira da rua (mais alta): braço para a frente
+                tronco = 0.2f * env; braco = -1.15f * env; antebraco = -0.35f * env; break;
+            default: break;
+        }
+    // Agachar: o quadril desce "queda"; com coxa e canela do mesmo tamanho L,
+    // queda = 2 L (1 - cos(teta)). A coxa vai teta para a frente, a canela 2
+    // teta para trás e o pé teta para a frente: os pés continuam no chão.
+    float queda = 0.38f * agacha;
+    float teta  = std::acos(glm::clamp(1.0f - queda / (2.0f * M.comprimento_coxa), -1.0f, 1.0f));
+    base.y -= queda;
 
     // Morte: fica acinzentado
     if (morto)
@@ -859,10 +1090,54 @@ void Personagem_Desenhar()
         // frente / para trás, em volta do ombro e do cotovelo)
         glm::vec3 x(1.0f, 0.0f, 0.0f);
         float t = P.tempo_acao;
-        if (em_acao && P.acao == ACAO_COMER) // leva a mão direita à boca
+        if (em_acao && P.acao == ACAO_COMER)
         {
-            ajustes.push_back({ Esqueleto_Osso("upperarm_r"), x, -s * (0.55f + 0.1f * std::sin(t * 5.0f)) });
-            ajustes.push_back({ Esqueleto_Osso("lowerarm_r"), x, -s * (1.9f + 0.35f * std::sin(t * 5.0f)) });
+            // Comer pizza: estica o braço e pega a fatia na geladeira (até
+            // 0.45 s), traz a mão para a frente do peito (até 0.9 s) e então
+            // morde: a mão sobe até a boca e desce, a cada 1.5 s, e a cabeça
+            // se inclina um pouco para a comida
+            float ombro, cotovelo, cabeca = 0.0f, inclina = 0.0f, para_dentro = 0.0f;
+            if (t < 0.45f)
+            {
+                float a = glm::smoothstep(0.0f, 1.0f, t / 0.45f);
+                ombro = -1.2f * a; cotovelo = -0.25f * a; inclina = 0.12f * a;
+            }
+            else if (t < 0.9f)
+            {
+                float c = glm::smoothstep(0.0f, 1.0f, (t - 0.45f) / 0.45f);
+                ombro = glm::mix(-1.2f, -0.35f, c); cotovelo = glm::mix(-0.25f, -1.15f, c); inclina = 0.12f * (1.0f - c);
+            }
+            else
+            {
+                float m = 0.5f - 0.5f * std::cos(2.0f * PI * (t - 0.9f) / 1.5f); // 0 = peito, 1 = boca
+                ombro = -(0.35f + 0.55f * m); cotovelo = -(1.15f + 0.85f * m); cabeca = 0.12f * m;
+                para_dentro = 0.25f + 0.45f * m;
+            }
+            // (em volta do eixo vertical: traz o braço para a frente do
+            // corpo, para a mão chegar na frente da boca e não ao lado do ombro)
+            if (t >= 0.45f && t < 0.9f)
+                para_dentro = 0.25f * glm::smoothstep(0.0f, 1.0f, (t - 0.45f) / 0.45f);
+            ajustes.push_back({ Esqueleto_Osso("upperarm_r"), x, s * ombro });
+            ajustes.push_back({ Esqueleto_Osso("upperarm_r"), glm::vec3(0.0f, 1.0f, 0.0f), s * para_dentro });
+            ajustes.push_back({ Esqueleto_Osso("lowerarm_r"), x, s * cotovelo });
+            ajustes.push_back({ Esqueleto_Osso("neck_01"),    x, s * cabeca });
+            ajustes.push_back({ Esqueleto_Osso("spine_02"),   x, s * inclina });
+        }
+        else if (agacha > 0.0f || tronco != 0.0f || braco != 0.0f)
+        {
+            // Lixo: agachar (pernas), inclinar o tronco e esticar o braço direito
+            const char* coxas[2] = { "thigh_l", "thigh_r" }, *canelas[2] = { "calf_l", "calf_r" }, *pes[2] = { "foot_l", "foot_r" };
+            for (int k = 0; k < 2 && teta > 0.0f; ++k)
+            {
+                ajustes.push_back({ Esqueleto_Osso(coxas[k]),   x, -teta });
+                ajustes.push_back({ Esqueleto_Osso(canelas[k]), x,  2.0f * teta });
+                ajustes.push_back({ Esqueleto_Osso(pes[k]),     x, -teta });
+            }
+            ajustes.push_back({ Esqueleto_Osso("spine_01"),   x, 0.6f * tronco });
+            ajustes.push_back({ Esqueleto_Osso("spine_02"),   x, 0.4f * tronco });
+            ajustes.push_back({ Esqueleto_Osso("neck_01"),    x, pescoco });
+            ajustes.push_back({ Esqueleto_Osso("upperarm_r"), x, braco });
+            ajustes.push_back({ Esqueleto_Osso("lowerarm_r"), x, antebraco });
         }
         else if (em_acao && P.acao == ACAO_LAVAR_MAOS) // mãos para a frente, esfregando
         {
@@ -891,6 +1166,55 @@ void Personagem_Desenhar()
     bool olhos_abertos = ciclo > 0.15f && deitado < 0.5f && !morto;
 
     Esqueleto_Desenhar(corpo, pose, ajustes, olhos_abertos);
+
+    // ---- Objetos na mão direita: presos ao osso da mão (a orientação segue
+    // o corpo, para não girar junto com o pulso)
+    static int osso_mao = Esqueleto_Osso("hand_r");
+    bool comendo = em_acao && P.acao == ACAO_COMER && P.tempo_acao > 0.4f && !morto;
+    if ((P.carregando_lixo > 0 || comendo) && !morto && osso_mao >= 0)
+    {
+        glm::vec3 mao = glm::vec3(corpo * Esqueleto_MatrizOsso(pose, ajustes, osso_mao)[3]);
+        glm::mat4 M = Matrix_Translate(mao.x, mao.y, mao.z) * Matrix_Rotate_Y(P.rotacao_y);
+        auto cor = [](glm::vec3 c) { glm::vec3 l = glm::pow(c, glm::vec3(2.2f)); glUniform3f(g_base_color_uniform, l.r, l.g, l.b); };
+        if (comendo)
+        {
+            // Fatia de pizza segura pela borda, com a ponta virada para cima
+            // e para o rosto. Cada mordida (no alto do movimento) tira um
+            // pedaço da ponta (base_color.r = fração comida, veja MAT_PIZZA)
+            int mordidas = (P.tempo_acao < 0.9f) ? 0 : (int)((P.tempo_acao - 0.9f) / 1.5f + 0.5f);
+            float comido = std::min(0.75f, 0.18f * mordidas);
+            const float L = 0.17f;
+            glUniform3f(g_base_color_uniform, comido, 0.0f, 0.0f);
+            glm::mat4 F = M * Matrix_Translate(0.0f, -0.02f, 0.03f) * Matrix_Rotate_X(0.95f) * Matrix_Translate(0.0f, 0.0f, -(0.5f * L - 0.03f));
+            Cena_DesenharCaixa(F, MAT_PIZZA, glm::vec3(-0.075f, -0.006f, -0.5f * L), glm::vec3(0.075f, 0.006f, 0.5f * L));
+        }
+        else if (P.carregando_lixo > 1)
+        {
+            // Saco de lixo pendurado na mão (o nó fica na mão)
+            cor(glm::vec3(0.10f, 0.10f, 0.11f));
+            Cena_DesenharObjeto("the_sphere", M * Matrix_Translate(0.0f, -0.04f, 0.02f) * Matrix_Scale(0.04f, 0.06f, 0.04f), MAT_PLASTICO);
+            Cena_DesenharObjeto("the_sphere", M * Matrix_Translate(0.0f, -0.3f, 0.02f) * Matrix_Scale(0.19f, 0.23f, 0.17f), MAT_PLASTICO);
+        }
+        else if (P.lixo_na_mao == 0)
+        {
+            // Caixa de pizza segura pela beirada, em pé ao lado da mão
+            glm::mat4 C = M * Matrix_Translate(0.0f, -0.02f, 0.03f) * Matrix_Rotate_Z(1.4f);
+            cor(glm::vec3(0.80f, 0.64f, 0.45f));
+            Cena_DesenharCaixa(C, MAT_PAPELAO, glm::vec3(-0.17f, -0.02f, -0.17f), glm::vec3(0.17f, 0.025f, 0.17f));
+        }
+        else if (P.lixo_na_mao == 1)
+        {
+            // Lata na mão
+            cor(glm::vec3(0.80f, 0.12f, 0.12f));
+            Cena_DesenharCaixa(M, MAT_ACO, glm::vec3(-0.035f, -0.1f, -0.005f), glm::vec3(0.035f, 0.03f, 0.065f));
+        }
+        else
+        {
+            // Pacote de salgadinho amassado
+            cor(glm::vec3(0.95f, 0.75f, 0.10f));
+            Cena_DesenharObjeto("the_sphere", M * Matrix_Translate(0.0f, -0.05f, 0.04f) * Matrix_Scale(0.09f, 0.11f, 0.04f), MAT_PLASTICO);
+        }
+    }
 
     glUniform4f(g_highlight_uniform, 0.0f, 0.0f, 0.0f, 0.0f);
 }

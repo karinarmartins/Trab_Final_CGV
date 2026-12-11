@@ -35,4 +35,9 @@ void Decoracao_Tecla(int key, const Raio& raio);
 // Começa a compra de um móvel do catálogo (fica na mão do jogador).
 void Decoracao_Comprar(int tipo, const Raio& raio); // tipo = TipoMovel
 
+// Avisa que o móvel de índice "indice" saiu de g_Moveis fora do modo
+// decoração (ex: lixo recolhido pelo personagem): ajusta os índices
+// guardados (móvel na mão, enfeites que vão junto).
+void Decoracao_MovelRemovido(int indice);
+
 #endif // _DECORACAO_H
