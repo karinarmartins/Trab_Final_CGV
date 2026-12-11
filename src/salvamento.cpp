@@ -20,7 +20,7 @@ static const char* ARQUIVO = "../../data/casa_salva.txt";
 // Nome de cada TipoMovel no arquivo (mesma ordem do enum, em cena.h)
 static const char* NOMES[NUM_TIPOS_MOVEL] = {
     "MESA", "CADEIRA", "SOFA", "CAMA", "GELADEIRA", "BALCAO", "VASO_SANITARIO", "PIA",
-    "LUMINARIA", "ESTATUA", "TELEVISAO", "VASO_PLANTA", "CARRO", "LIXEIRA", "LIXO",
+    "LUMINARIA", "ESTATUA", "TELEVISAO", "VASO_PLANTA", "CARRO", "LIXEIRA", "LIXO", "CHUVEIRO",
 };
 
 static int TipoPeloNome(const std::string& nome)

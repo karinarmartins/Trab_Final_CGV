@@ -66,6 +66,10 @@ glm::vec3 Corrida_CorCeu();
 // Sombras na corrida (veja sombras.h): direção do sol do cenário e o ponto
 // em volta do qual o mapa de sombra é feito
 glm::vec3 Corrida_DirecaoLuz();
+
+// Céu do cenário atual (o mesmo domo de panoramas da casa, veja cena.h)
+struct ParametrosCeu;
+ParametrosCeu Corrida_ParametrosCeu();
 glm::vec3 Corrida_FocoSombra();
 
 // Desenha a estrada, os obstáculos, as moedas e o carro. Deve ser chamada

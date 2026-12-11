@@ -61,7 +61,12 @@ uniform mat4 projection;
 #define MAT_ROCHA          43
 #define MAT_PAPELAO        44
 #define MAT_PIZZA          45
+#define MAT_PARTICULA      46
 uniform int object_id;
+
+// Partículas (veja particulas.h): x = opacidade, y = 1 se escurece com a
+// luz da cena, z = onde começa a borda suave (0 a 1)
+uniform vec4 particula;
 
 // Cor base de MAT_LATARIA e MAT_PINTURA (carros, cones, placas...), em
 // espaço linear
@@ -77,6 +82,7 @@ uniform vec3 object_scale;
 
 // Destaque (modo decoração / interface): rgb = cor, a = intensidade
 uniform vec4 highlight;
+uniform float emissao_hdr; // multiplica a cor das luzes (MAT_UI): > 1 na cena, 1 na interface
 
 // Parâmetros da axis-aligned bounding box (AABB) do modelo
 uniform vec4 bbox_min;
@@ -244,6 +250,54 @@ float Sombra(vec4 p, vec4 n, vec4 l)
     return mix(1.0, luz, fade);
 }
 
+// --- Reflexo do céu (environment mapping) ------------------------------------
+// Os mesmos panoramas do domo do céu (veja shader_ceu_fragment.glsl), lidos
+// na direção refletida r = reflect(-v, n). Usado na lataria, nos vidros e na
+// pista molhada, com o termo de Fresnel de Schlick: a superfície reflete
+// pouco vista de frente e muito vista de lado.
+uniform sampler2DArray TexturasCeu;
+uniform vec3  ceu_pesos;
+uniform vec3  ceu_giros;
+uniform vec3  ceu_horizonte; // sRGB
+uniform float ceu_nevoa;
+uniform float pista_molhada; // 1 na chuva da corrida
+
+vec3 CorDoCeu(vec3 d)
+{
+    vec3 horizonte = pow(ceu_horizonte, vec3(2.2));
+    vec3 ceu = vec3(0.0);
+    for (int k = 0; k < 3; ++k)
+    {
+        float peso = (k == 0) ? ceu_pesos.x : (k == 1) ? ceu_pesos.y : ceu_pesos.z;
+        if (peso <= 0.0)
+            continue;
+        float giro = (k == 0) ? ceu_giros.x : (k == 1) ? ceu_giros.y : ceu_giros.z;
+        float u = atan(d.z, d.x) / (2.0 * M_PI) + giro;
+        float v = max(k == 1 ? 0.1 : 0.0, asin(clamp(d.y, 0.0, 1.0)) / (0.5 * M_PI));
+        ceu += peso * textureLod(TexturasCeu, vec3(u, v, float(k)), 0.0).rgb;
+    }
+    float h = smoothstep(mix(-0.02, 0.10, ceu_pesos.y), mix(0.18, 0.32, ceu_pesos.y), d.y); // como no domo
+    vec3 cor = mix(horizonte, ceu, h * (1.0 - ceu_nevoa));
+    // Abaixo do horizonte o reflexo é do chão: escuro e da cor da névoa
+    return mix(cor, 0.25 * horizonte, smoothstep(0.0, -0.35, d.y));
+}
+
+// Mistura o reflexo do céu na cor "cor". F0 = refletância vista de frente.
+vec3 ComReflexo(vec3 cor, vec4 n, vec4 v, float F0, float intensidade)
+{
+    float cos_v = max(0.0, dot(n.xyz, v.xyz));
+    float F = F0 + (1.0 - F0) * pow(1.0 - cos_v, 5.0);
+    vec3 r = reflect(-v.xyz, n.xyz);
+    return mix(cor, CorDoCeu(r), clamp(F * intensidade, 0.0, 1.0));
+}
+
+// true se x é NaN ou infinito, olhando os bits do float (o compilador do
+// shader pode "otimizar" isnan(x) assumindo que NaN não existe)
+bool Invalido(float x)
+{
+    return (floatBitsToUint(x) & 0x7F800000u) == 0x7F800000u;
+}
+
 // Ruído simples para texturas procedurais
 float Hash(vec3 p)
 {
@@ -271,6 +325,8 @@ void main()
 
     vec4 p = position_world;
     vec4 n = normalize(normal);
+    if (Invalido(n.x) || Invalido(n.y) || Invalido(n.z)) // normal nula ou NaN: evita pontos pretos
+        n = vec4(0.0, 1.0, 0.0, 0.0);
     vec4 v = normalize(camera_position - p);
 
     // Propriedades do material
@@ -454,6 +510,25 @@ void main()
         float nevoa = (fog.a > 0.0) ? 1.0 - exp(-(dist * fog.a) * (dist * fog.a))
                                     : smoothstep(25.0, 70.0, dist);
         color = vec4(0.0, 0.0, 0.0, alfa * (1.0 - nevoa));
+        return;
+    }
+    else if (object_id == MAT_PARTICULA)
+    {
+        // Billboard (plane.obj, de -1 a 1 em XZ): disco com a borda suave
+        float r    = length(position_model.xz);
+        float alfa = particula.x * (1.0 - smoothstep(particula.z, 1.0, r));
+        if (alfa < 0.004)
+            discard;
+        vec3 cor = base_color;
+        if (particula.y > 0.5) // fumaça e vapor: luz ambiente + um pouco do sol
+            cor *= ambient_color * 1.6 + sun_color * 0.55;
+        // Névoa, como no resto da cena
+        float dist  = length(camera_position - p);
+        float nevoa = (fog.a > 0.0) ? 1.0 - exp(-(dist * fog.a) * (dist * fog.a))
+                                    : smoothstep(25.0, 70.0, dist);
+        vec3 cor_nevoa = (fog.a > 0.0) ? fog.rgb : pow(fog_color, vec3(2.2));
+        cor = mix(cor, cor_nevoa, nevoa);
+        color = vec4(pow(cor, vec3(1.0 / 2.2)), alfa * (1.0 - 0.7 * nevoa));
         return;
     }
     else if (object_id == MAT_ASFALTO)
@@ -721,6 +796,14 @@ void main()
         }
 
         cor += emissao;
+
+        // Reflexo do céu: verniz da lataria, vidros e asfalto molhado
+        if (object_id == MAT_LATARIA)
+            cor = ComReflexo(cor, n, v, 0.05, 0.9);
+        else if (object_id == MAT_VIDRO)
+            cor = ComReflexo(cor, n, v, 0.08, 1.0);
+        else if (object_id == MAT_PISTA && pista_molhada > 0.5)
+            cor = ComReflexo(cor, n, v, 0.03, 0.85);
     }
 
     // Destaque: mistura a cor com a cor do destaque. Nos objetos com cor
@@ -728,6 +811,11 @@ void main()
     // define a cor; por isso a névoa vem DEPOIS, para luzes distantes
     // também sumirem na névoa (e não ficarem "soltas" no céu).
     cor = mix(cor, highlight.rgb, highlight.a);
+
+    // Luzes (faróis, postes, janelas acesas) mais fortes que o branco na
+    // cena, para o bloom; na interface 2D, emissao_hdr = 1
+    if (object_id == MAT_UI)
+        cor *= emissao_hdr;
 
     // Neblina da corrida: exponencial quadrática; quanto mais longe da
     // câmera, mais a cor se aproxima da cor do céu (esconde o fim da estrada)

@@ -37,9 +37,9 @@ if ($Aberto) {
 
 # Mesma lista de arquivos do CMakeLists.txt
 $Fontes = @(
-    "src/main.cpp", "src/cena.cpp", "src/camera.cpp", "src/collisions.cpp",
+    "src/main.cpp", "src/recursos.cpp", "src/cena.cpp", "src/camera.cpp", "src/collisions.cpp",
     "src/decoracao.cpp", "src/menu.cpp", "src/necessidades.cpp", "src/ui.cpp",
-    "src/personagem.cpp", "src/corrida.cpp", "src/ambiente.cpp", "src/cenario.cpp", "src/loja.cpp", "src/missoes.cpp", "src/sombras.cpp", "src/salvamento.cpp",
+    "src/personagem.cpp", "src/corrida.cpp", "src/corrida_desenho.cpp", "src/ambiente.cpp", "src/cenario.cpp", "src/loja.cpp", "src/missoes.cpp", "src/sombras.cpp", "src/salvamento.cpp", "src/particulas.cpp", "src/bloom.cpp",
     "src/esqueleto.cpp", "src/correcao.cpp", "src/textrendering.cpp",
     "src/tiny_obj_loader.cpp", "src/stb_image.cpp", "src/glad.c"
 )

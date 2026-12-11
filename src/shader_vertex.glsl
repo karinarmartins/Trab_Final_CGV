@@ -60,7 +60,15 @@ float SombraVertice(vec4 p, vec4 n)
     vec3 c = (matriz_sombra * (p + n * texel_sombra * 3.0)).xyz * 0.5 + 0.5;
     if (c.z > 1.0)
         return 1.0;
-    return texture(MapaSombra, vec3(c.xy, c.z - 0.00002));
+    return textureLod(MapaSombra, vec3(c.xy, c.z - 0.00002), 0.0); // fora do fragment shader, LOD explícito
+}
+
+// true se x é NaN ou infinito. Olha os bits do float (expoente todo em 1),
+// porque o compilador do shader pode "otimizar" um teste como isnan(x) ou
+// x > 0 assumindo que NaN não existe.
+bool Invalido(float x)
+{
+    return (floatBitsToUint(x) & 0x7F800000u) == 0x7F800000u;
 }
 
 // Saídas interpoladas pelo rasterizador
@@ -112,7 +120,11 @@ void main()
     {
         // Modelo de Blinn-Phong avaliado nos VÉRTICES (Gouraud).
         vec4 camera_position = inverse(view) * vec4(0.0, 0.0, 0.0, 1.0);
+        // (algumas normais da malha do coelho têm tamanho zero: normalize
+        // daria NaN, que vira um ponto preto na tela)
         vec4 n = normalize(normal);
+        if (Invalido(n.x) || Invalido(n.y) || Invalido(n.z))
+            n = vec4(0.0, 1.0, 0.0, 0.0);
         vec4 v = normalize(camera_position - position_world);
 
         // Sol

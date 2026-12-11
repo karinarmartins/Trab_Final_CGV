@@ -16,6 +16,7 @@
 #include "ui.h"
 #include "decoracao.h" // índices dos móveis quando um lixo é recolhido
 #include "menu.h"
+#include "particulas.h" // água do chuveiro, vapor da panela
 #include <GLFW/glfw3.h> // glfwGetTime (piscar dos olhos e transições)
 
 Personagem g_Personagem;
@@ -31,12 +32,27 @@ static int   g_Replanejamentos = 0; // rotas recalculadas desde o último comand
 
 static const float VELOCIDADE      = 1.6f;  // metros por segundo
 static const float FATOR_RAPIDO    = 1.75f; // passo rápido (tecla F): 2.8 m/s
+static const float LIMITE_EXAUSTA  = 0.12f; // energia abaixo disso: anda devagar
+static const float LIMITE_MAU_HUMOR = 0.25f; // humor abaixo disso: recusa tarefas
 
 bool g_PassoRapido = false;
 
 float Personagem_Velocidade()
 {
+    // Exausta (energia quase zerada): anda devagar, mesmo no passo rápido
+    if (Necessidades_Valor(ENERGIA) < LIMITE_EXAUSTA)
+        return VELOCIDADE * 0.6f;
     return g_PassoRapido ? VELOCIDADE * FATOR_RAPIDO : VELOCIDADE;
+}
+
+// Panela no balcão, 45 cm à frente da personagem, na altura do tampo
+static glm::vec3 PosicaoPanela()
+{
+    const Personagem& P = g_Personagem;
+    glm::vec3 frente(std::sin(P.info.rotacao), 0.0f, std::cos(P.info.rotacao));
+    glm::vec3 p = P.info.aproximacao + 0.45f * frente;
+    p.y = Cena_AlturaApoio(p.x, p.z, -1);
+    return p;
 }
 static const float VELOCIDADE_GIRO = 10.0f; // quão rápido vira para a direção do movimento
 static const float RAIO_COLISAO    = 0.25f; // esfera usada no teste de colisão
@@ -73,6 +89,10 @@ static DadosAcao Dados(Acao a)
         case ACAO_JOGAR_NA_LIXEIRA: return { "Jogando o lixo na lixeira", POSE_EM_PE, 1.3f, -1, 0.0f };
         case ACAO_LEVAR_LIXO_FORA:  return { "Tirando o saco de lixo",    POSE_EM_PE, 1.5f, -1, 0.0f };
         case ACAO_JOGAR_FORA:       return { "Jogando o lixo fora",       POSE_EM_PE, 1.3f, -1, 0.0f };
+        case ACAO_TOMAR_BANHO: return { "Tomando banho",       POSE_EM_PE,   10.0f, HIGIENE,  0.14f };
+        case ACAO_COZINHAR:    return { "Cozinhando",          POSE_EM_PE,   12.0f, FOME,     0.11f };
+        case ACAO_LER:         return { "Lendo um livro",      POSE_SENTADO, 20.0f, DIVERSAO, 0.035f };
+        case ACAO_COCHILAR:    return { "Cochilando",          POSE_DEITADO, 15.0f, ENERGIA,  0.03f };
         default:               return { "",                    POSE_EM_PE,    0.0f, -1,       0.0f  };
     }
 }
@@ -86,10 +106,12 @@ std::vector<Acao> Personagem_AcoesDoMovel(int movel)
     switch (g_Moveis[movel].tipo)
     {
         case GELADEIRA:      acoes.push_back(ACAO_COMER);      break;
+        case BALCAO:         acoes.push_back(ACAO_COZINHAR);   break;
+        case CHUVEIRO:       acoes.push_back(ACAO_TOMAR_BANHO); break;
         case CAMA:           acoes.push_back(ACAO_DORMIR);     break;
         case VASO_SANITARIO: acoes.push_back(ACAO_USAR_VASO);  break;
         case PIA:            acoes.push_back(ACAO_LAVAR_MAOS); break;
-        case CADEIRA:        acoes.push_back(ACAO_SENTAR);     break;
+        case CADEIRA:        acoes.push_back(ACAO_SENTAR); acoes.push_back(ACAO_LER); break;
         case TELEVISAO:      acoes.push_back(ACAO_LIGAR_TV);   break;
         case LUMINARIA:      acoes.push_back(ACAO_LIGAR_LUZ);  break;
         case CARRO:          acoes.push_back(ACAO_DIRIGIR);    break;
@@ -100,6 +122,8 @@ std::vector<Acao> Personagem_AcoesDoMovel(int movel)
             break;
         case SOFA:
             acoes.push_back(ACAO_SENTAR);
+            acoes.push_back(ACAO_LER);
+            acoes.push_back(ACAO_COCHILAR);
             for (const Movel& m : g_Moveis)
                 if (m.tipo == TELEVISAO) { acoes.push_back(ACAO_ASSISTIR_TV); break; }
             break;
@@ -147,6 +171,10 @@ std::string Personagem_NomeAcao(Acao acao, int movel)
             if (tem_movel && g_Moveis[movel].lixo >= CAPACIDADE_LIXEIRA) return "Levar o lixo para fora (cheia)";
             return "Levar o lixo para fora";
         case ACAO_JOGAR_FORA:       return "Jogar o lixo fora";
+        case ACAO_TOMAR_BANHO: return "Tomar banho";
+        case ACAO_COZINHAR:    return "Cozinhar";
+        case ACAO_LER:         return "Ler um livro";
+        case ACAO_COCHILAR:    return "Cochilar";
     }
     return "";
 }
@@ -414,7 +442,7 @@ static void GerarLixoDaAcao()
 {
     static int sessoes_tv = 0;
     Personagem& P = g_Personagem;
-    if (P.acao == ACAO_COMER && P.tempo_acao > 2.0f)
+    if ((P.acao == ACAO_COMER && P.tempo_acao > 2.0f) || (P.acao == ACAO_COZINHAR && P.tempo_acao > 4.0f))
         Cena_CriarLixo(P.info.aproximacao, 1);
     else if (P.acao == ACAO_ASSISTIR_TV && P.tempo_acao > 8.0f && (++sessoes_tv % 2) == 0)
         Cena_CriarLixo(P.info.aproximacao, 1);
@@ -525,10 +553,20 @@ void Personagem_IniciarAcao(Acao acao, int movel)
     if (movel < 0 || movel >= (int)g_Moveis.size())
         return;
 
+    // De péssimo humor, ela se recusa a fazer o que não é necessidade
+    // básica (como nos Sims, que recusam tarefas quando estão chateados)
+    bool tarefa = (acao == ACAO_DIRIGIR || acao == ACAO_COZINHAR || acao == ACAO_RECOLHER_LIXO ||
+                   acao == ACAO_LEVAR_LIXO_FORA);
+    if (tarefa && Necessidades_Humor() < LIMITE_MAU_HUMOR)
+    {
+        UI_Aviso("Ela esta de pessimo humor e se recusa. Cuide das necessidades dela!", false);
+        return;
+    }
+
     InterromperAcao();
     // Se o ponto de uso está ocupado (ex: cadeira encostada na mesa), o
     // personagem usa o ponto livre mais próximo dele (veja IrFazer)
-    IrFazer(acao, movel, Cena_InfoInteracao(movel));
+    IrFazer(acao, movel, Cena_InfoInteracao(movel, acao == ACAO_COCHILAR));
 }
 
 void Personagem_MovelMovido(int indice)
@@ -711,14 +749,32 @@ static void AtualizarAcao(float dt, bool interromper)
         if (d.necessidade >= 0)
         {
             Necessidades_Alterar((Necessidade)d.necessidade, d.ganho * dt);
-            if (P.acao == ACAO_ASSISTIR_TV)
+            if (P.acao == ACAO_ASSISTIR_TV || P.acao == ACAO_LER || P.acao == ACAO_COCHILAR)
                 Necessidades_Alterar(CONFORTO, 0.03f * dt);
             cheia = Necessidades_Valor((Necessidade)d.necessidade) >= 1.0f;
         }
 
         // Sentar e assistir TV não terminam sozinhos: o personagem só
         // levanta quando o jogador manda fazer outra coisa (InterromperAcao)
-        bool continua = (P.acao == ACAO_SENTAR || P.acao == ACAO_ASSISTIR_TV);
+        bool continua = (P.acao == ACAO_SENTAR || P.acao == ACAO_ASSISTIR_TV || P.acao == ACAO_LER);
+
+        // Efeitos de partículas da ação (tantas por segundo, com dt)
+        static float acumulado_agua = 0.0f, acumulado_vapor = 0.0f;
+        bool valido = (P.movel >= 0 && P.movel < (int)g_Moveis.size());
+        if (P.acao == ACAO_TOMAR_BANHO && valido)
+        {
+            // Água saindo do chuveiro (posição no sistema do box) e vapor
+            const Movel& box = g_Moveis[P.movel];
+            glm::mat4 B = Matrix_Translate(box.posicao.x, box.posicao.y, box.posicao.z) * Matrix_Rotate_Y(box.rotacao_y);
+            glm::vec3 chuveiro = glm::vec3(B * glm::vec4(0.0f, 1.92f, -0.22f, 1.0f));
+            for (acumulado_agua += 160.0f * dt; acumulado_agua >= 1.0f; acumulado_agua -= 1.0f)
+                Particulas_Emitir(PART_AGUA, chuveiro, glm::vec3(0.0f, -2.2f, 0.0f), 0.35f, 1);
+            for (acumulado_vapor += 5.0f * dt; acumulado_vapor >= 1.0f; acumulado_vapor -= 1.0f)
+                Particulas_Emitir(PART_VAPOR, chuveiro - glm::vec3(0.0f, 0.4f, 0.0f), glm::vec3(0.0f, 0.3f, 0.0f), 0.3f, 1);
+        }
+        if (P.acao == ACAO_COZINHAR && P.tempo_acao > 1.0f)
+            for (acumulado_vapor += 9.0f * dt; acumulado_vapor >= 1.0f; acumulado_vapor -= 1.0f)
+                Particulas_Emitir(PART_VAPOR, PosicaoPanela() + glm::vec3(0.0f, 0.05f, 0.0f), glm::vec3(0.0f, 0.35f, 0.0f), 0.12f, 1);
         if (interromper || (!continua && (P.tempo_acao >= d.duracao || (cheia && P.tempo_acao > 4.0f))))
         {
             P.estado = EST_TERMINANDO;
@@ -906,6 +962,19 @@ void Personagem_Atualizar(float dt)
         P.fase_passo += dt * Personagem_Velocidade() / std::max(0.1f, Esqueleto_Medidas().velocidade_andar);
 }
 
+// Centro do corpo onde ela foi desenhada no último quadro (no banho ela fica
+// dentro do box; no vaso, sentada), para a censura (veja bloom.h)
+static glm::vec3 g_CentroDesenhado(0.0f);
+
+bool Personagem_MomentoPrivado(glm::vec3& centro)
+{
+    const Personagem& P = g_Personagem;
+    bool privado = (P.acao == ACAO_TOMAR_BANHO || P.acao == ACAO_USAR_VASO) &&
+                   P.estado != EST_LIVRE && P.pose > 0.02f && !Necessidades_Morto();
+    centro = g_CentroDesenhado;
+    return privado;
+}
+
 AABB Personagem_AABB()
 {
     const glm::vec3& p = g_Personagem.posicao;
@@ -968,9 +1037,11 @@ void Personagem_Desenhar()
             alvo = glm::vec3(P.info.pose.x + atras.x, P.info.pose.y - M.assento_y, P.info.pose.z + atras.z);
         }
         else if (d.pose == POSE_EM_PE)
-            alvo = P.info.aproximacao; // em pé: fica onde chegou ("pose" é o objeto)
+            // em pé: fica onde chegou ("pose" é o objeto); no banho, entra no box
+            alvo = (P.acao == ACAO_TOMAR_BANHO) ? P.info.pose : P.info.aproximacao;
         base = glm::mix(P.info.aproximacao, alvo, s);
     }
+    g_CentroDesenhado = base + glm::vec3(0.0f, 0.85f, 0.0f); // altura do quadril/peito
 
     // ---- Animações das ações do lixo (feitas no código, sobre a pose
     // parada): "env" vai de 0 a 1 e volta a 0 ao longo da ação
@@ -1147,6 +1218,34 @@ void Personagem_Desenhar()
             ajustes.push_back({ Esqueleto_Osso("upperarm_r"), x, braco });
             ajustes.push_back({ Esqueleto_Osso("lowerarm_r"), x, antebraco });
         }
+        else if (em_acao && P.acao == ACAO_TOMAR_BANHO) // mãos na cabeça, esfregando o cabelo
+        {
+            float e = 0.12f * std::sin(t * 7.0f);
+            ajustes.push_back({ Esqueleto_Osso("upperarm_l"), x, -s * (2.3f + e) });
+            ajustes.push_back({ Esqueleto_Osso("upperarm_r"), x, -s * (2.3f - e) });
+            ajustes.push_back({ Esqueleto_Osso("lowerarm_l"), x, -s * 1.9f });
+            ajustes.push_back({ Esqueleto_Osso("lowerarm_r"), x, -s * 1.9f });
+            ajustes.push_back({ Esqueleto_Osso("neck_01"),    x, -s * 0.25f }); // cabeça para trás, embaixo da água
+        }
+        else if (em_acao && P.acao == ACAO_COZINHAR) // mexe a panela com a direita, segura com a esquerda
+        {
+            float giro = std::sin(t * 5.0f);
+            ajustes.push_back({ Esqueleto_Osso("upperarm_r"), x, -s * 0.75f });
+            ajustes.push_back({ Esqueleto_Osso("upperarm_r"), glm::vec3(0.0f, 1.0f, 0.0f), s * (0.35f + 0.2f * giro) });
+            ajustes.push_back({ Esqueleto_Osso("lowerarm_r"), x, -s * (0.9f + 0.2f * std::cos(t * 5.0f)) });
+            ajustes.push_back({ Esqueleto_Osso("upperarm_l"), x, -s * 0.55f });
+            ajustes.push_back({ Esqueleto_Osso("lowerarm_l"), x, -s * 0.8f });
+            ajustes.push_back({ Esqueleto_Osso("spine_02"),   x,  s * 0.12f });
+            ajustes.push_back({ Esqueleto_Osso("neck_01"),    x,  s * 0.25f }); // olha para a panela
+        }
+        else if (em_acao && P.acao == ACAO_LER) // segura o livro na frente do peito
+        {
+            for (const char* osso : { "upperarm_l", "upperarm_r" })
+                ajustes.push_back({ Esqueleto_Osso(osso), x, -s * 0.55f });
+            for (const char* osso : { "lowerarm_l", "lowerarm_r" })
+                ajustes.push_back({ Esqueleto_Osso(osso), x, -s * 1.25f });
+            ajustes.push_back({ Esqueleto_Osso("neck_01"), x, s * 0.3f }); // olha para o livro
+        }
         else if (em_acao && P.acao == ACAO_LAVAR_MAOS) // mãos para a frente, esfregando
         {
             ajustes.push_back({ Esqueleto_Osso("upperarm_l"), x, -s * 0.5f });
@@ -1177,6 +1276,34 @@ void Personagem_Desenhar()
 
     // ---- Objetos na mão direita: presos ao osso da mão (a orientação segue
     // o corpo, para não girar junto com o pulso)
+    // ---- Panela no balcão (cozinhando) e livro nas mãos (lendo)
+    auto cor_base = [](glm::vec3 c) { glm::vec3 l = glm::pow(c, glm::vec3(2.2f)); glUniform3f(g_base_color_uniform, l.r, l.g, l.b); };
+    if (em_acao && P.acao == ACAO_COZINHAR && !morto)
+    {
+        glm::vec3 p = PosicaoPanela();
+        glm::mat4 Pn = Matrix_Translate(p.x, p.y, p.z) * Matrix_Rotate_Y(P.info.rotacao);
+        cor_base(glm::vec3(0.18f, 0.18f, 0.20f));
+        Cena_DesenharObjeto("the_sphere", Pn * Matrix_Translate(0.0f, 0.03f, 0.0f) * Matrix_Scale(0.14f, 0.03f, 0.14f), MAT_ACO);
+        Cena_DesenharCaixa(Pn, MAT_ACO, glm::vec3(0.12f, 0.035f, -0.015f), glm::vec3(0.30f, 0.05f, 0.015f)); // cabo
+        cor_base(glm::vec3(0.85f, 0.55f, 0.20f)); // comida dourando
+        Cena_DesenharObjeto("the_sphere", Pn * Matrix_Translate(0.0f, 0.05f, 0.0f) * Matrix_Scale(0.11f, 0.015f, 0.11f), MAT_PINTURA);
+    }
+    if (em_acao && P.acao == ACAO_LER && !morto && P.pose > 0.6f)
+    {
+        int ml = Esqueleto_Osso("hand_l"), mr = Esqueleto_Osso("hand_r");
+        if (ml >= 0 && mr >= 0)
+        {
+            glm::vec3 a = glm::vec3(corpo * Esqueleto_MatrizOsso(pose, ajustes, ml)[3]);
+            glm::vec3 b = glm::vec3(corpo * Esqueleto_MatrizOsso(pose, ajustes, mr)[3]);
+            glm::vec3 meio = 0.5f * (a + b);
+            glm::mat4 L = Matrix_Translate(meio.x, meio.y + 0.06f, meio.z) * Matrix_Rotate_Y(P.rotacao_y) * Matrix_Rotate_X(-0.6f);
+            cor_base(glm::vec3(0.55f, 0.12f, 0.12f)); // capa
+            Cena_DesenharCaixa(L, MAT_PINTURA, glm::vec3(-0.12f, -0.015f, -0.09f), glm::vec3(0.12f, 0.0f, 0.09f));
+            cor_base(glm::vec3(0.95f, 0.93f, 0.85f)); // páginas abertas
+            Cena_DesenharCaixa(L, MAT_PINTURA, glm::vec3(-0.115f, 0.0f, -0.085f), glm::vec3(0.115f, 0.012f, 0.085f));
+        }
+    }
+
     static int osso_mao = Esqueleto_Osso("hand_r");
     bool comendo = em_acao && P.acao == ACAO_COMER && P.tempo_acao > 0.4f && !morto;
     if ((P.carregando_lixo > 0 || comendo) && !morto && osso_mao >= 0)

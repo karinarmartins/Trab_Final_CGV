@@ -17,6 +17,7 @@ uniform sampler2DArray TexturasCeu;
 uniform vec3 pesos;        // peso de cada panorama (dia, entardecer, noite)
 uniform vec3 giros;        // quanto cada panorama está girado (fração de volta)
 uniform vec3 cor_horizonte; // cor do céu na névoa da cena (sRGB), veja Cena_CorCeu
+uniform float nevoa;        // 0 = céu limpo, 1 = só a névoa (chuva e neblina na corrida)
 
 out vec4 color;
 
@@ -48,8 +49,10 @@ void main()
     // Perto do horizonte (e abaixo dele) o céu vira a cor da névoa da cena,
     // para não haver uma "costura" entre o chão distante e o céu
     vec3 horizonte = pow(cor_horizonte, vec3(2.2)); // sRGB -> linear
-    float h = smoothstep(-0.02, 0.18, d.y);
-    vec3 cor = mix(horizonte, ceu, h);
+    // (o panorama do entardecer repete a última linha de céu perto do
+    // horizonte, o que vira riscos verticais: com ele, a faixa é mais larga)
+    float h = smoothstep(mix(-0.02, 0.10, pesos.y), mix(0.18, 0.32, pesos.y), d.y);
+    vec3 cor = mix(horizonte, ceu, h * (1.0 - nevoa));
 
     // Correção gamma (como em shader_fragment.glsl)
     color = vec4(pow(cor, vec3(1.0 / 2.2)), 1.0);

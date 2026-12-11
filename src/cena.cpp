@@ -561,6 +561,7 @@ static void PrepararModelos()
     g_CaixaLocal[CARRO]   = { glm::vec3(-1.00f, 0.0f, -2.08f), glm::vec3(1.00f, 1.45f, 2.08f) };
     g_CaixaLocal[LIXEIRA] = { glm::vec3(-0.22f, 0.0f, -0.22f), glm::vec3(0.22f, 0.66f, 0.22f) };
     g_CaixaLocal[LIXO]    = { glm::vec3(-0.25f, 0.0f, -0.25f), glm::vec3(0.25f, 0.40f, 0.25f) };
+    g_CaixaLocal[CHUVEIRO] = { glm::vec3(-0.45f, 0.0f, -0.45f), glm::vec3(0.45f, 2.15f, 0.45f) };
 
     // Medidas usadas pela luz e pela ação de dormir
     for (const ParteModelo& p : g_Modelos[LUMINARIA][0].partes)
@@ -674,6 +675,32 @@ static void DesenharLixo(const glm::mat4& M, int unidades, glm::vec3 posicao)
     }
 }
 
+// Box do chuveiro (coordenadas locais: base no chão, entrada virada para +z):
+// piso de cerâmica com ralo, parede de azulejo no fundo, vidro de um lado,
+// cortina do outro, cano e chuveiro de metal. A água são partículas (veja
+// personagem.cpp, ação de tomar banho).
+static void DesenharChuveiro(const glm::mat4& M)
+{
+    Cena_DesenharCaixa(M, MAT_CERAMICA,      glm::vec3(-0.45f, 0.0f, -0.45f), glm::vec3(0.45f, 0.07f, 0.45f)); // piso
+    CorBase(glm::vec3(0.25f, 0.26f, 0.28f));
+    Cena_DesenharCaixa(M, MAT_ACO,           glm::vec3(-0.05f, 0.07f, -0.05f), glm::vec3(0.05f, 0.075f, 0.05f)); // ralo
+    Cena_DesenharCaixa(M, MAT_PISO_AZULEJO,  glm::vec3(-0.45f, 0.07f, -0.45f), glm::vec3(0.45f, 2.15f, -0.40f)); // fundo
+    CorBase(glm::vec3(0.70f, 0.82f, 0.88f));
+    Cena_DesenharCaixa(M, MAT_VIDRO,         glm::vec3( 0.42f, 0.07f, -0.40f), glm::vec3(0.45f, 1.95f, 0.45f));  // vidro
+    Cena_DesenharCaixa(M, MAT_METAL,         glm::vec3(-0.45f, 1.98f, -0.40f), glm::vec3(-0.43f, 2.00f, 0.45f)); // varão
+    CorBase(glm::vec3(0.35f, 0.55f, 0.75f));
+    for (int i = 0; i < 4; ++i) // cortina com dobras (aberta, no lado -x)
+    {
+        float z0 = -0.40f + 0.12f * i;
+        float x  = -0.44f + ((i & 1) ? 0.03f : 0.0f);
+        Cena_DesenharCaixa(M, MAT_TECIDO_CLARO, glm::vec3(x - 0.01f, 0.25f, z0), glm::vec3(x + 0.01f, 1.97f, z0 + 0.12f));
+    }
+    Cena_DesenharCaixa(M, MAT_METAL, glm::vec3(-0.02f, 1.20f, -0.40f), glm::vec3(0.02f, 2.02f, -0.36f));  // cano
+    Cena_DesenharCaixa(M, MAT_METAL, glm::vec3(-0.02f, 1.98f, -0.36f), glm::vec3(0.02f, 2.02f, -0.22f));  // braço
+    Cena_DesenharCaixa(M, MAT_METAL, glm::vec3(-0.08f, 1.93f, -0.30f), glm::vec3(0.08f, 1.98f, -0.14f));  // chuveiro
+    Cena_DesenharCaixa(M, MAT_METAL, glm::vec3(-0.05f, 1.05f, -0.40f), glm::vec3(0.05f, 1.15f, -0.36f));  // registro
+}
+
 static void DesenharMovel(const Movel& m, bool destacado)
 {
     glm::mat4 M = MatrizDoMovel(m);
@@ -697,6 +724,11 @@ static void DesenharMovel(const Movel& m, bool destacado)
     if (m.tipo == LIXO)
     {
         DesenharLixo(M, m.lixo, m.posicao);
+        return;
+    }
+    if (m.tipo == CHUVEIRO)
+    {
+        DesenharChuveiro(M);
         return;
     }
 
@@ -1214,6 +1246,9 @@ void Cena_Inicializar()
     g_Moveis.push_back({VASO_SANITARIO, glm::vec3(5.45f, 0.0f, 3.0f),  -PI / 2.0f});
     g_Moveis.push_back({PIA,            glm::vec3(3.0f,  0.0f, 3.65f), PI});
 
+    // Box do chuveiro no canto do banheiro (entrada virada para o vaso)
+    g_Moveis.push_back({CHUVEIRO, glm::vec3(5.43f, 0.0f, 1.56f), 0.0f});
+
     // Lixeira da casa, no canto da sala de jantar (de frente para a sala)
     g_Moveis.push_back({LIXEIRA, glm::vec3(-5.55f, 0.0f, 3.55f), PI / 2.0f});
 
@@ -1363,6 +1398,32 @@ static void EnviarIluminacao()
     glUniform1i(g_farol_count_uniform, 0); // faróis só na corrida
 }
 
+ParametrosCeu Cena_ParametrosCeu()
+{
+    float elevacao, azimute;
+    Cena_InfoSol(elevacao, azimute);
+
+    // Pesos de cada panorama, conforme a altura do sol
+    float dia   = Suave(0.08f, 0.35f, elevacao);
+    float noite = 1.0f - Suave(-0.18f, 0.02f, elevacao);
+    float tarde = std::max(0.0f, 1.0f - dia - noite);
+    float soma  = dia + tarde + noite;
+
+    // Giro de cada panorama (fração de volta): o sol pintado na foto
+    // (coluna U_SOL, medida por tools/preparar_texturas_ambiente.py) fica na
+    // direção do sol da cena. Como o sol anda ao longo do dia, as nuvens
+    // andam junto. As estrelas dão uma volta por dia do jogo.
+    const float U_SOL_DIA = 0.499f, U_SOL_ENTARDECER = 0.500f;
+    float volta_sol = azimute / (2.0f * PI);
+
+    ParametrosCeu c;
+    c.pesos     = glm::vec3(dia, tarde, noite) / soma;
+    c.giros     = glm::vec3(U_SOL_DIA - volta_sol, U_SOL_ENTARDECER - volta_sol, Relogio_MinutosTotais() / (24.0f * 60.0f));
+    c.horizonte = Cena_CorCeu();
+    c.nevoa     = 0.0f;
+    return c;
+}
+
 glm::vec3 Cena_DirecaoLuz()
 {
     float e = ElevacaoSol();
@@ -1466,7 +1527,7 @@ void Cena_Desenhar()
 // do móvel; a frente do móvel é +z). "rotacao" é relativa ao móvel: 0 = o
 // personagem olha para +z, pi = olha para o móvel (-z).
 
-InfoInteracao Cena_InfoInteracao(int indice)
+InfoInteracao Cena_InfoInteracao(int indice, bool deitar)
 {
     // Os pontos são calculados a partir da caixa do modelo 3D: o personagem
     // para um pouco à frente do móvel; para sentar ou deitar, a pose fica
@@ -1491,7 +1552,16 @@ InfoInteracao Cena_InfoInteracao(int indice)
             // bacia ficasse no meio dele, as canelas (que descem ~0.28 m à
             // frente da bacia na animação) atravessariam o estofado. A bacia
             // fica então a 0.25 m da borda da frente, com as pernas para fora.
-            pose = glm::vec3(0.0f, 0.46f, frente - 0.25f); rot = 0.0f; break;
+            pose = glm::vec3(0.0f, 0.46f, frente - 0.25f); rot = 0.0f;
+            // Cochilar: deitada ao comprido no assento, com os pés numa
+            // ponta do sofá e a cabeça na outra (o corpo deitado vai para o
+            // -z da personagem; girada -90 graus, isso é o +x do sofá)
+            if (deitar)
+            {
+                pose = glm::vec3(c.min.x + 0.15f, 0.44f, fundo + 0.58f * (frente - fundo));
+                rot  = -PI / 2.0f;
+            }
+            break;
         case VASO_SANITARIO:
             pose = glm::vec3(0.0f, 0.46f, fundo + 0.6f * (frente - fundo)); rot = 0.0f; break;
         case CAMA: // deitado de costas, pés perto do pé da cama
@@ -1502,6 +1572,8 @@ InfoInteracao Cena_InfoInteracao(int indice)
             aprox = glm::vec3(0.0f, 0.0f, 0.42f); pose = glm::vec3(0.0f); break;
         case LIXEIRA: // ao alcance do braço
             aprox = glm::vec3(0.0f, 0.0f, 0.55f); pose = glm::vec3(0.0f); break;
+        case CHUVEIRO: // entra no box e fica de frente para a entrada
+            pose = glm::vec3(0.0f, 0.07f, -0.02f); rot = 0.0f; break;
         default: break;
     }
 
