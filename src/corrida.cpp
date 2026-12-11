@@ -18,6 +18,7 @@
 #include <vector>
 #include <algorithm>
 #include <glm/glm.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include "corrida.h"
 #include "cena.h" // inclui glad, que precisa vir antes do GLFW
@@ -28,90 +29,49 @@
 #include "missoes.h"
 #include "ui.h"
 #include "cenario.h" // casas, árvores 3D, cercas... da beira da estrada
+#include "particulas.h"
 
 #include <GLFW/glfw3.h>
 
 // Definida em textrendering.cpp
 void TextRendering_PrintString(GLFWwindow* window, const std::string& str, float x, float y, float scale);
+extern GLuint g_GpuProgramID;
 
-static const float PI             = 3.14159265f;
-static const float TEMPO_EVENTO   = 60.0f;  // duração da corrida (segundos)
-static const float TEMPO_CONTAGEM = 3.0f;   // contagem regressiva "3, 2, 1"
-static const int   VIDAS          = 3;
-static const float LARGURA_FAIXA  = 2.6f;
-static const float MEIA_PISTA     = 1.5f * LARGURA_FAIXA; // borda da pista (x)
-static const float TAM_BLOCO      = 24.0f;  // comprimento de um bloco da estrada
-static const float VISTA_FRENTE   = 200.0f; // até onde a estrada é gerada/desenhada
-static const float RAIO_RODA      = 0.34f;
-static const float RAIO_MOEDA     = 0.42f;
+#include "corrida_interno.h"
 
-// ---------------------------------------------------------------------------
-// Estado
+// --- Estado da corrida (declarado em corrida_interno.h) --------------------
 
-enum Fase { FASE_CONTAGEM, FASE_CORRENDO, FASE_FIM };
-
-enum TipoObstaculo { OBS_CONE, OBS_CAIXAS, OBS_BARREIRA, OBS_CARRO };
-
-struct Obstaculo
-{
-    TipoObstaculo tipo;
-    glm::vec3     pos;
-    float         vel_z;    // carros lentos andam no sentido -z
-    float         fase;     // carros: 1 = parado (lanternas de freio acesas)
-    glm::vec3     cor;      // carros
-    // Física depois da batida (corpo rígido simplificado). Enquanto
-    // "atingido" é false, o obstáculo fica parado (ou anda, se for carro).
-    bool          atingido;
-    glm::vec3     vel;       // velocidade linear (m/s)
-    glm::vec3     vel_ang;   // velocidade angular (eixo * rad/s, no mundo)
-    glm::mat4     rotacao;   // orientação, em torno do centro da caixa
-    bool          no_chao;   // encostou no chão neste passo da simulação
-    // Tombamento: ponto de apoio (no mundo) em torno do qual o objeto está
-    // girando, para ele girar sem escorregar (veja Tombamento)
-    bool          tem_pivo;
-    glm::vec3     pivo;
-};
-
-struct Moeda
-{
-    glm::vec3 pos;
-    bool      coletada;
-    float     t_coleta; // segundos desde a coleta (animação de "sumir")
-};
-
-static bool  g_Ativa = false;
-static Fase  g_Fase;
-static float g_TempoFase;    // segundos desde o início da fase atual
-static float g_TempoTotal;   // segundos desde o início do evento
-static float g_TempoCorrida; // segundos de corrida (sem a contagem)
-
-// Carro do jogador
-static glm::vec3 g_PosCarro;
-static float     g_Vel;        // m/s, no sentido -z
-static float     g_VelLateral; // m/s, no eixo x
-static float     g_GiroRodas;
-static bool      g_Freando;
-
-static int   g_Vidas, g_Moedas, g_Batidas;
-static float g_Invulneravel; // segundos sem levar dano depois de uma batida
-static float g_Tremor;       // intensidade do tremor da câmera (batida)
-static float g_ProximaLinha; // z da próxima linha de obstáculos a ser gerada
-
-static std::vector<Obstaculo> g_Obstaculos;
-static std::vector<Moeda>     g_ListaMoedas;
-
-static unsigned g_Semente = 12345u;
-static int      g_Recorde = 0;
-static bool     g_NovoRecorde;
-static float    g_Recompensa;      // Diversão ganha
-static float    g_RecompensaHumor; // bônus de humor ganho
-static int      g_MotivoFim; // 0 = tempo, 1 = bateu demais, 2 = abandonou
-
-static std::string g_Mensagem;
-static float       g_TempoMensagem = 0.0f;
-
-// Câmera
-static glm::vec3 g_CamPos, g_CamAlvo;
+bool  g_Ativa = false;
+Fase  g_Fase;
+float g_TempoFase;    // segundos desde o início da fase atual
+float g_TempoTotal;   // segundos desde o início do evento
+float g_TempoCorrida; // segundos de corrida (sem a contagem)
+glm::vec3 g_PosCarro;
+float     g_Vel;        // m/s, no sentido -z
+float     g_VelLateral; // m/s, no eixo x
+float     g_GiroRodas;
+bool      g_Freando;
+int   g_Vidas, g_Moedas, g_Batidas;
+float g_Invulneravel; // segundos sem levar dano depois de uma batida
+float g_Tremor;       // intensidade do tremor da câmera (batida)
+float g_ProximaLinha; // z da próxima linha de obstáculos a ser gerada
+std::vector<Obstaculo> g_Obstaculos;
+std::vector<Moeda>     g_ListaMoedas;
+unsigned g_Semente = 12345u;
+int      g_Recorde = 0;
+bool     g_NovoRecorde;
+float    g_Recompensa;      // Diversão ganha
+float    g_RecompensaHumor; // bônus de humor ganho
+int      g_MotivoFim; // 0 = tempo, 1 = bateu demais, 2 = abandonou
+int g_Variacao        = VAR_TARDE;
+int g_UltimaVariacao  = -1;
+int g_BonusMoedas     = 0;    // moedas extras do cenário (no fim)
+float g_Carga       = 0.0f; // força de atrito dos destroços empurrados (N), suavizada
+float g_MassaCarga  = 0.0f; // massa empurrada (kg), suavizada
+int   g_Empurrados  = 0;    // quantos objetos estão na frente do carro
+std::string g_Mensagem;
+float       g_TempoMensagem = 0.0f;
+glm::vec3 g_CamPos, g_CamAlvo;
 
 // ---------------------------------------------------------------------------
 // Números aleatórios
@@ -125,107 +85,6 @@ static float Aleatorio() // [0, 1)
 static int AleatorioInt(int n) // 0 .. n-1
 {
     return std::min(n - 1, (int)(Aleatorio() * n));
-}
-
-// Hash determinístico: o mesmo bloco da estrada sempre tem o mesmo cenário
-static float Hash(int k, int sal)
-{
-    unsigned h = (unsigned)k * 374761393u + (unsigned)sal * 668265263u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    h ^= h >> 16;
-    return (h & 0xFFFFFFu) / 16777216.0f;
-}
-
-// ---------------------------------------------------------------------------
-// Auxiliares de desenho
-
-// Cor (sRGB) usada pelos materiais com base_color (MAT_LATARIA, MAT_PINTURA,
-// MAT_VIDRO e os texturizados da corrida, que multiplicam a cor pela textura,
-// como MAT_PLASTICO e MAT_ACO). O shader faz a
-// correção gamma no final, então convertemos para o espaço linear.
-static void Cor(glm::vec3 c)
-{
-    glm::vec3 l = glm::pow(c, glm::vec3(2.2f));
-    glUniform3f(g_base_color_uniform, l.r, l.g, l.b);
-}
-
-// Peças que emitem luz própria (faróis, lanternas): material MAT_UI com a
-// cor no uniform "highlight".
-static void Brilho(glm::vec3 c)
-{
-    glm::vec3 l = glm::pow(c, glm::vec3(2.2f));
-    glUniform4f(g_highlight_uniform, l.r, l.g, l.b, 1.0f);
-}
-
-static void SemBrilho()
-{
-    glUniform4f(g_highlight_uniform, 0.0f, 0.0f, 0.0f, 0.0f);
-}
-
-static void Caixa(const glm::mat4& M, int material, glm::vec3 a, glm::vec3 b)
-{
-    Cena_DesenharCaixa(M, material, glm::min(a, b), glm::max(a, b));
-}
-
-static float Suave(float t)
-{
-    t = std::max(0.0f, std::min(1.0f, t));
-    return t * t * (3.0f - 2.0f * t);
-}
-
-// ---------------------------------------------------------------------------
-// Carro (modelo hierárquico): carroceria -> rodas (esterçam e giram) -> calotas
-
-void Corrida_DesenharCarro(const glm::mat4& M, glm::vec3 cor, float giro_rodas, float volante, bool freio)
-{
-    // Carroceria
-    Cor(cor);
-    Caixa(M, MAT_LATARIA, glm::vec3(-0.90f, 0.42f, -2.00f), glm::vec3(0.90f, 0.86f,  2.00f)); // corpo
-    Caixa(M, MAT_LATARIA, glm::vec3(-0.82f, 1.36f, -1.10f), glm::vec3(0.82f, 1.45f,  0.62f)); // teto
-    for (int sx = -1; sx <= 1; sx += 2) // colunas do teto
-    {
-        Caixa(M, MAT_LATARIA, glm::vec3(sx * 0.78f, 0.86f,  0.58f), glm::vec3(sx * 0.83f, 1.40f,  0.70f));
-        Caixa(M, MAT_LATARIA, glm::vec3(sx * 0.78f, 0.86f, -1.15f), glm::vec3(sx * 0.83f, 1.40f, -1.03f));
-    }
-
-    // Vidros (escuros, lisos e bem brilhantes)
-    Cor(glm::vec3(0.10f, 0.13f, 0.18f));
-    Caixa(M, MAT_VIDRO, glm::vec3(-0.80f, 0.86f, -1.12f), glm::vec3(0.80f, 1.36f, 0.68f));
-
-    // Saia entre as rodas, para-choques e grade (plástico preto texturizado)
-    Cor(glm::vec3(0.16f, 0.16f, 0.18f));
-    Caixa(M, MAT_PLASTICO, glm::vec3(-0.86f, 0.24f, -0.90f), glm::vec3(0.86f, 0.42f,  0.90f));
-    Caixa(M, MAT_PLASTICO, glm::vec3(-0.92f, 0.26f,  1.94f), glm::vec3(0.92f, 0.48f,  2.08f));
-    Caixa(M, MAT_PLASTICO, glm::vec3(-0.92f, 0.26f, -2.08f), glm::vec3(0.92f, 0.48f, -1.94f));
-    Caixa(M, MAT_PLASTICO, glm::vec3(-0.45f, 0.52f,  2.00f), glm::vec3(0.45f, 0.70f,  2.02f));
-
-    // Faróis e lanternas (brilho próprio)
-    Brilho(glm::vec3(1.0f, 0.97f, 0.85f));
-    Caixa(M, MAT_UI, glm::vec3( 0.52f, 0.60f, 2.00f), glm::vec3( 0.84f, 0.74f, 2.03f));
-    Caixa(M, MAT_UI, glm::vec3(-0.84f, 0.60f, 2.00f), glm::vec3(-0.52f, 0.74f, 2.03f));
-    Brilho(freio ? glm::vec3(1.0f, 0.12f, 0.08f) : glm::vec3(0.50f, 0.04f, 0.04f));
-    Caixa(M, MAT_UI, glm::vec3( 0.55f, 0.62f, -2.03f), glm::vec3( 0.86f, 0.76f, -2.00f));
-    Caixa(M, MAT_UI, glm::vec3(-0.86f, 0.62f, -2.03f), glm::vec3(-0.55f, 0.76f, -2.00f));
-    SemBrilho();
-
-    // Rodas: cada uma é posicionada relativa à carroceria; as dianteiras
-    // (z > 0) esterçam em torno de Y e todas giram em torno do eixo X.
-    for (int sx = -1; sx <= 1; sx += 2)
-        for (int sz = -1; sz <= 1; sz += 2)
-        {
-            glm::mat4 R = M * Matrix_Translate(sx * 0.86f, RAIO_RODA, sz * 1.30f);
-            if (sz > 0)
-                R = R * Matrix_Rotate_Y(volante);
-            R = R * Matrix_Rotate_X(giro_rodas);
-
-            Cor(glm::vec3(0.09f, 0.09f, 0.09f)); // pneu (borracha)
-            Cena_DesenharObjeto("the_sphere", R * Matrix_Scale(0.14f, RAIO_RODA, RAIO_RODA), MAT_PNEU);
-
-            // Calota: uma cruz metálica na face de fora, que deixa ver o giro
-            float x0 = sx * 0.125f, x1 = sx * 0.150f;
-            Caixa(R, MAT_METAL, glm::vec3(x0, -0.22f, -0.04f), glm::vec3(x1, 0.22f, 0.04f));
-            Caixa(R, MAT_METAL, glm::vec3(x0, -0.04f, -0.22f), glm::vec3(x1, 0.04f, 0.22f));
-        }
 }
 
 // ---------------------------------------------------------------------------
@@ -283,7 +142,7 @@ static glm::vec3 CentroLocal(TipoObstaculo t)
 }
 
 // Matriz de modelagem do obstáculo: gira em torno do centro da sua caixa
-static glm::mat4 MatrizObstaculo(const Obstaculo& o)
+glm::mat4 MatrizObstaculo(const Obstaculo& o)
 {
     glm::vec3 c = CentroLocal(o.tipo);
     return Matrix_Translate(o.pos.x + c.x, o.pos.y + c.y, o.pos.z + c.z) * o.rotacao
@@ -312,7 +171,7 @@ static AABB CaixaMundo(const Obstaculo& o)
 // Velocidade atual do obstáculo (parado, andando ou voando)
 static glm::vec3 Velocidade(const Obstaculo& o)
 {
-    return o.atingido ? o.vel : glm::vec3(0.0f, 0.0f, -o.vel_z);
+    return o.atingido ? o.vel : glm::vec3(0.0f, 0.0f, -o.vel_atual);
 }
 
 // Normal de separação entre duas caixas que se sobrepõem: o eixo de menor
@@ -362,6 +221,9 @@ static void AdicionarObstaculo(TipoObstaculo tipo, float x, float z)
     o.tipo     = tipo;
     o.pos      = glm::vec3(x, 0.0f, z);
     o.vel_z    = 0.0f;
+    o.vel_atual = 0.0f;
+    o.x_alvo   = x;
+    o.giro     = 0.0f;
     o.fase     = 0.0f;
     o.cor      = glm::vec3(1.0f);
     o.atingido = false;
@@ -380,6 +242,7 @@ static void AdicionarObstaculo(TipoObstaculo tipo, float x, float z)
         };
         o.cor   = cores[AleatorioInt(6)];
         o.vel_z = 6.0f + 4.0f * Aleatorio();
+        o.vel_atual = o.vel_z;
     }
     g_Obstaculos.push_back(o);
 }
@@ -404,6 +267,41 @@ static void FileiraMoedas(int faixa, float z, int n)
         g_ListaMoedas.push_back({ glm::vec3(XFaixa(faixa), 0.9f, z - 3.0f * i), false, 0.0f });
 }
 
+// --- Faixas reservadas pelos carros lentos ------------------------------------
+// Um carro lento continua andando depois de gerado. Para ele nunca dar de
+// cara com obstáculos gerados depois (mais à frente), ele "reserva" o trecho
+// da faixa que vai percorrer até o jogador passar por ele. As linhas novas
+// não põem obstáculos em trecho reservado.
+struct Reserva
+{
+    int   faixa;
+    float z_tras, z_frente; // z_frente < z_tras (a pista vai para -z)
+};
+static std::vector<Reserva> g_Reservas;
+
+static bool FaixaReservada(int faixa, float z)
+{
+    for (const Reserva& r : g_Reservas)
+        if (r.faixa == faixa && z <= r.z_tras + 4.0f && z >= r.z_frente - 4.0f)
+            return true;
+    return false;
+}
+
+static void AdicionarCarroLento(int faixa, float z, float fator_velocidade)
+{
+    AdicionarObstaculo(OBS_CARRO, XFaixa(faixa), z);
+    Obstaculo& o = g_Obstaculos.back();
+    o.vel_z    *= fator_velocidade;
+    o.vel_atual = o.vel_z;
+
+    // Quanto tempo até o jogador alcançar o carro (contando com a menor
+    // velocidade de cruzeiro do jogador, 17 m/s, e o carro sumindo 25 m atrás
+    // da câmera), e quanto o carro anda nesse tempo
+    float distancia = std::max(0.0f, g_PosCarro.z - z) + 30.0f;
+    float tempo = distancia / std::max(2.0f, 17.0f - o.vel_z) + 2.0f;
+    g_Reservas.push_back({ faixa, z + 6.0f, z - o.vel_z * tempo - 10.0f });
+}
+
 // Dificuldade de 0 a 1, cresce com a distância percorrida
 static float Dificuldade(float z)
 {
@@ -411,11 +309,45 @@ static float Dificuldade(float z)
 }
 
 // Gera uma "linha" de desafios na posição z. Sempre sobra pelo menos uma
-// faixa livre.
+// faixa livre, e nada é posto no caminho de um carro lento (faixa reservada).
 static void GerarLinha(float z)
 {
     float dif = Dificuldade(z);
-    int   r   = AleatorioInt(100);
+
+    bool reservada[3];
+    for (int f = 0; f < 3; ++f)
+        reservada[f] = FaixaReservada(f, z);
+
+    // Faixa sorteada entre as não reservadas (-1 se as três estão)
+    auto sorteia_livre = [&]() {
+        int opcoes[3], n = 0;
+        for (int f = 0; f < 3; ++f)
+            if (!reservada[f])
+                opcoes[n++] = f;
+        return (n > 0) ? opcoes[AleatorioInt(n)] : -1;
+    };
+    // Faixa que o jogador sempre terá para passar: de preferência uma sem
+    // carro lento (senão ele ficaria preso atrás dele)
+    auto escolhe_passagem = [&]() {
+        int f = sorteia_livre();
+        return (f >= 0) ? f : AleatorioInt(3);
+    };
+
+    // Hora do rush: carros lentos em duas faixas; a terceira fica livre
+    if (V().trafego > 0.0f && Aleatorio() < V().trafego)
+    {
+        int livre = escolhe_passagem();
+        for (int f = 0; f < 3; ++f)
+            if (f != livre && !reservada[f])
+                AdicionarCarroLento(f, z - 5.0f * Aleatorio(), 0.55f); // engarrafado: bem mais devagar
+        FileiraMoedas(livre, z, 5);
+        return;
+    }
+
+    int r = AleatorioInt(100);
+    int f = sorteia_livre();
+    if (f < 0)
+        r = 0; // as três faixas têm carro passando: só moedas
 
     if (r < 20)
     {
@@ -425,24 +357,23 @@ static void GerarLinha(float z)
     else if (r < 48)
     {
         // Uma faixa bloqueada; moedas em outra
-        int f = AleatorioInt(3);
         BloquearFaixa(f, z);
         FileiraMoedas((f + 1 + AleatorioInt(2)) % 3, z, 4);
     }
     else if (r < 60 + (int)(15 * dif))
     {
-        // Duas faixas bloqueadas: as moedas ficam na faixa livre
-        int livre = AleatorioInt(3);
-        for (int f = 0; f < 3; ++f)
-            if (f != livre)
-                BloquearFaixa(f, z);
+        // Duas faixas bloqueadas (menos as reservadas): as moedas ficam na
+        // faixa livre
+        int livre = escolhe_passagem();
+        for (int k = 0; k < 3; ++k)
+            if (k != livre && !reservada[k])
+                BloquearFaixa(k, z);
         FileiraMoedas(livre, z + 6.0f, 3);
     }
     else
     {
         // Carro lento em uma faixa
-        int f = AleatorioInt(3);
-        AdicionarObstaculo(OBS_CARRO, XFaixa(f), z);
+        AdicionarCarroLento(f, z, 1.0f);
         FileiraMoedas((f + 1 + AleatorioInt(2)) % 3, z, 5);
     }
 }
@@ -451,6 +382,37 @@ static void AtualizarCamera(float dt);
 
 // ---------------------------------------------------------------------------
 // Início, fim e teclas
+
+// Cenário da corrida: de noite no relógio da casa, a corrida é de noite; no
+// fim da tarde, no entardecer. De dia, o clima é sorteado (sem repetir o
+// anterior).
+static int EscolherVariacao()
+{
+    int h = Relogio_Hora();
+    if (h >= 19 || h < 5)
+        return VAR_NOITE;
+    if (h >= 17)
+        return VAR_ENTARDECER;
+    static const int DIA[] = { VAR_TARDE, VAR_TARDE, VAR_CHUVA, VAR_NEBLINA, VAR_RUSH };
+    int v = VAR_TARDE;
+    for (int tentativa = 0; tentativa < 5; ++tentativa)
+    {
+        v = DIA[AleatorioInt(5)];
+        if (v != g_UltimaVariacao)
+            break;
+    }
+    return v;
+}
+
+// Pista do começo: moedas logo à frente e o resto gerado conforme o carro anda
+static void PrepararPista()
+{
+    g_Obstaculos.clear();
+    g_ListaMoedas.clear();
+    g_Reservas.clear();
+    FileiraMoedas(1, -25.0f, 5);
+    g_ProximaLinha = -70.0f;
+}
 
 bool Corrida_Ativa()
 {
@@ -483,12 +445,13 @@ void Corrida_Iniciar()
     g_TempoMensagem = 0.0f;
 
     g_Semente = 12345u + (unsigned)(glfwGetTime() * 1000.0);
-    g_Obstaculos.clear();
-    g_ListaMoedas.clear();
-
-    // As primeiras moedas ficam logo à frente, na faixa do meio
-    FileiraMoedas(1, -25.0f, 5);
-    g_ProximaLinha = -70.0f;
+    g_Variacao = EscolherVariacao();
+    g_UltimaVariacao = g_Variacao;
+    g_BonusMoedas = 0;
+    g_Carga = g_MassaCarga = 0.0f;
+    g_Empurrados = 0;
+    PrepararPista();
+    Particulas_Limpar();
 
     // Posição inicial da câmera (início da curva de Bézier da apresentação)
     AtualizarCamera(0.0f);
@@ -511,7 +474,9 @@ static void Terminar(int motivo)
 
     // As moedas coletadas vão para a carteira (gastas na loja de móveis)
     // e contam para as missões
-    Loja_Ganhar(g_Moedas);
+    // Os cenários difíceis pagam um bônus sobre as moedas coletadas
+    g_BonusMoedas = (int)std::round(g_Moedas * V().bonus);
+    Loja_Ganhar(g_Moedas + g_BonusMoedas);
     Missoes_EventoCorrida(g_Moedas);
 
     if (g_Moedas > g_Recorde)
@@ -532,10 +497,21 @@ void Corrida_Tecla(int key)
         bool confirmar = (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER ||
                           key == GLFW_KEY_SPACE || key == GLFW_KEY_ESCAPE);
         if (confirmar && g_TempoFase > 0.8f)
+        {
             g_Ativa = false;
+            Particulas_Limpar(); // a casa não herda a fumaça da estrada
+        }
     }
     else if (key == GLFW_KEY_ESCAPE)
         Terminar(2);
+    else if (g_Fase == FASE_CONTAGEM && key >= GLFW_KEY_1 && key < GLFW_KEY_1 + NUM_VARIACOES)
+    {
+        // Troca o cenário antes da largada (a pista é gerada de novo, pois o
+        // trânsito depende do cenário)
+        g_Variacao = key - GLFW_KEY_1;
+        g_UltimaVariacao = g_Variacao;
+        PrepararPista();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -954,6 +930,105 @@ static void PassoFisica(float h)
         ResolverContatos();
 }
 
+// true se a faixa "faixa" está livre para o carro i entrar nela: nada no
+// trecho ao lado e à frente dele, e o jogador não vem vindo por ela (senão
+// o carro "fecharia" o jogador)
+static bool PodeEntrarNaFaixa(size_t i, int faixa)
+{
+    if (faixa < 0 || faixa > 2)
+        return false;
+    const Obstaculo& o = g_Obstaculos[i];
+    float x = XFaixa(faixa);
+    AABB trecho = { glm::vec3(x - 1.1f, 0.0f, o.pos.z - 2.0f - (8.0f + 1.5f * o.vel_atual)),
+                    glm::vec3(x + 1.1f, 3.0f, o.pos.z + 2.0f + 5.0f) };
+    for (size_t j = 0; j < g_Obstaculos.size(); ++j)
+        if (j != i && Intersecao_AABB_AABB(trecho, CaixaMundo(g_Obstaculos[j])))
+            return false;
+    // Jogador: o trecho que ele percorre (em relação ao carro) enquanto a
+    // troca de faixa acontece (~2.5 s), mais uma folga
+    float aproximacao = std::max(15.0f, (g_Vel - o.vel_atual) * 2.5f + 10.0f);
+    AABB jogador = { glm::vec3(x - 1.4f, 0.0f, o.pos.z - 4.0f), glm::vec3(x + 1.4f, 3.0f, o.pos.z + aproximacao) };
+    return !Intersecao_AABB_AABB(jogador, CaixaCarro()) && !FaixaReservada(faixa, o.pos.z - 10.0f);
+}
+
+// Carro lento (ainda não atingido): dirige como gente. Olha o que tem à
+// frente na faixa dele:
+//   - outro carro andando: acompanha a velocidade dele, mantendo distância;
+//   - algo parado (entulho, cone, carro batido): dá seta e troca de faixa,
+//     se a do lado estiver livre; se não, freia aos poucos e espera.
+// Tudo baseado em delta t, com aceleração e freada suaves.
+static void DirigirCarroLento(size_t i, float dt)
+{
+    Obstaculo& o = g_Obstaculos[i];
+    AABB eu = CaixaMundo(o);
+
+    // O que está mais perto à frente, na mesma faixa (sobrepõe em x)
+    float folga = 1e9f;
+    int   lider = -1;
+    for (size_t j = 0; j < g_Obstaculos.size(); ++j)
+    {
+        if (j == i)
+            continue;
+        AABB c = CaixaMundo(g_Obstaculos[j]);
+        if (c.max.x > eu.min.x + 0.15f && c.min.x < eu.max.x - 0.15f && c.max.z <= eu.min.z + 0.5f)
+        {
+            float d = eu.min.z - c.max.z;
+            if (d < folga) { folga = d; lider = (int)j; }
+        }
+    }
+
+    int   faixa_atual = (int)std::round(o.x_alvo / LARGURA_FAIXA) + 1;
+    bool  trocando = std::fabs(o.x_alvo - o.pos.x) > 0.05f;
+    float atencao  = 6.0f + 1.5f * o.vel_atual; // distância em que ele começa a reagir
+    float alvo     = o.vel_z;
+
+    if (lider >= 0 && folga < atencao)
+    {
+        const Obstaculo& l = g_Obstaculos[lider];
+        bool lider_anda = (l.tipo == OBS_CARRO && !l.atingido && l.vel_atual > 0.5f);
+        float vel_lider = lider_anda ? l.vel_atual : 0.0f;
+
+        // Atrás de algo parado: tenta desviar pela faixa do lado
+        if (!lider_anda && !trocando)
+        {
+            int lado = (Aleatorio() < 0.5f) ? -1 : 1;
+            if (PodeEntrarNaFaixa(i, faixa_atual + lado))
+                o.x_alvo = XFaixa(faixa_atual + lado);
+            else if (PodeEntrarNaFaixa(i, faixa_atual - lado))
+                o.x_alvo = XFaixa(faixa_atual - lado);
+            trocando = std::fabs(o.x_alvo - o.pos.x) > 0.05f;
+        }
+
+        // Velocidade que mantém uma distância segura (~2.5 m parado, mais
+        // andando). Trocando de faixa, pode chegar até 1 m do obstáculo
+        // enquanto sai de trás dele (quando não sobrepõe mais em x, ele deixa
+        // de ser o "líder" e o carro volta à velocidade normal).
+        alvo = std::min(alvo, vel_lider + 1.1f * std::max(0.0f, folga - 2.5f));
+        if (trocando)
+            alvo = std::max(alvo, std::min(o.vel_z, 1.1f * std::max(0.0f, folga - 1.0f)));
+        if (folga < 1.0f && !trocando)
+            alvo = std::min(alvo, vel_lider); // não encosta
+    }
+
+    // Acelera devagar e freia mais forte
+    float taxa = (alvo < o.vel_atual) ? 4.0f : 1.2f;
+    o.vel_atual += (alvo - o.vel_atual) * std::min(1.0f, taxa * dt);
+    o.vel_atual  = std::max(0.0f, o.vel_atual);
+    o.pos.z     -= o.vel_atual * dt;
+    o.giro      += o.vel_atual * dt / RAIO_RODA;
+
+    // Troca de faixa: anda de lado a até 2.4 m/s e gira um pouco a frente
+    // para o lado da curva
+    float dx    = o.x_alvo - o.pos.x;
+    float passo = std::max(-2.4f * dt, std::min(2.4f * dt, dx));
+    o.pos.x    += passo;
+    float vel_lateral = (dt > 0.0f) ? passo / dt : 0.0f;
+    o.rotacao = Matrix_Rotate_Y(-std::atan2(vel_lateral, std::max(o.vel_atual, 2.0f)));
+
+    // Lanternas de freio acesas quando está freando ou parado
+    o.fase = (alvo < o.vel_atual - 0.3f || o.vel_atual < 0.5f) ? 1.0f : 0.0f;
+}
+
 static void AtualizarObstaculos(float dt)
 {
     AABB carro = CaixaCarro();
@@ -966,20 +1041,7 @@ static void AtualizarObstaculos(float dt)
             continue; // simulado em PassoFisica()
 
         if (o.tipo == OBS_CARRO)
-        {
-            // Anda para frente, mas freia atrás de outro obstáculo (inclusive
-            // destroços caídos na pista)
-            Obstaculo prox = o;
-            prox.pos.z -= o.vel_z * dt + 1.0f; // olha 1 m à frente
-            AABB caixa = CaixaMundo(prox);
-            bool bloqueado = false;
-            for (size_t j = 0; j < g_Obstaculos.size() && !bloqueado; ++j)
-                if (j != i && Intersecao_AABB_AABB(caixa, CaixaMundo(g_Obstaculos[j])))
-                    bloqueado = true;
-            if (!bloqueado)
-                o.pos.z -= o.vel_z * dt;
-            o.fase = bloqueado ? 1.0f : 0.0f; // 1 = parado (lanternas de freio)
-        }
+            DirigirCarroLento(i, dt);
 
         // Batida (AABB x AABB): o obstáculo recebe um impulso do carro,
         // conforme as massas, e passa a ser simulado pela física. Durante a
@@ -1002,6 +1064,13 @@ static void AtualizarObstaculos(float dt)
             o.vel.x += (Aleatorio() - 0.5f) * 2.0f;
             ImpulsoAngular(o, 0.15f * g_Vel);
 
+            // Faíscas e fumaça no ponto da batida (na frente do carro). Elas
+            // saem com parte da velocidade do carro e ficam para trás.
+            glm::vec3 batida = g_PosCarro + glm::vec3(0.0f, 0.7f, -2.2f); // para-choque
+            float forca = std::min(1.0f, Massa(o.tipo) / 60.0f + 0.3f); // cone: poucas; carro: muitas
+            Particulas_Emitir(PART_FAISCA, batida, glm::vec3(0.0f, 3.0f, -0.7f * g_Vel), 4.0f, (int)(50 * forca));
+            Particulas_Emitir(PART_FUMACA, batida, glm::vec3(0.0f, 0.8f, -0.45f * g_Vel), 1.5f, (int)(16 * forca));
+
             if (g_Invulneravel <= 0.0f)
             {
                 g_Vidas   -= 1;
@@ -1022,11 +1091,78 @@ static void AtualizarObstaculos(float dt)
     for (int k = 0; k < passos; ++k)
         PassoFisica(dt / passos);
 
-    // Remove o que ficou para trás da câmera ou foi parar muito longe
+    // Remove o que ficou para trás da câmera ou foi parar muito longe (e as
+    // reservas de faixa que já ficaram para trás)
     float limite = g_PosCarro.z + 25.0f;
+    g_Reservas.erase(std::remove_if(g_Reservas.begin(), g_Reservas.end(),
+        [&](const Reserva& r) { return r.z_frente > limite; }), g_Reservas.end());
     g_Obstaculos.erase(std::remove_if(g_Obstaculos.begin(), g_Obstaculos.end(),
         [&](const Obstaculo& o) { return o.pos.z > limite || std::fabs(o.pos.x) > 80.0f; }),
         g_Obstaculos.end());
+}
+
+// Junta os objetos que o carro está empurrando: os que encostam na frente
+// dele e, em cadeia, os que encostam na frente desses. Soma o atrito (a
+// força que eles fazem contra o carro) e a massa deles.
+static void CalcularCarga(float dt)
+{
+    AABB frente = CaixaCarro();
+    frente.max.z  = g_PosCarro.z - 1.2f;   // só a parte da frente do carro
+    frente.min.z -= 0.30f;                 // e um pouco à frente do para-choque
+    frente.min.x += 0.10f;
+    frente.max.x -= 0.10f;
+
+    auto folga = [](AABB c, float f) { c.min -= glm::vec3(f); c.max += glm::vec3(f); return c; };
+    auto centro_z = [](const AABB& c) { return 0.5f * (c.min.z + c.max.z); };
+
+    std::vector<AABB> caixas(g_Obstaculos.size());
+    for (size_t i = 0; i < g_Obstaculos.size(); ++i)
+        caixas[i] = CaixaMundo(g_Obstaculos[i]);
+
+    std::vector<char>   na_pilha(g_Obstaculos.size(), 0);
+    std::vector<size_t> fila;
+    for (size_t i = 0; i < g_Obstaculos.size(); ++i)
+        if (Intersecao_AABB_AABB(folga(caixas[i], 0.05f), frente) && centro_z(caixas[i]) < g_PosCarro.z)
+        {
+            na_pilha[i] = 1;
+            fila.push_back(i);
+        }
+    for (size_t f = 0; f < fila.size(); ++f) // busca em largura pela pilha
+    {
+        AABB c = folga(caixas[fila[f]], 0.10f);
+        for (size_t k = 0; k < g_Obstaculos.size(); ++k)
+            if (!na_pilha[k] && Intersecao_AABB_AABB(c, caixas[k]) &&
+                centro_z(caixas[k]) < centro_z(caixas[fila[f]]) + 0.3f) // à frente (ou do lado)
+            {
+                na_pilha[k] = 1;
+                fila.push_back(k);
+            }
+    }
+
+    // Só resiste quem está apoiado no chão (o que está voando não atrita)
+    float forca = 0.0f, massa = 0.0f;
+    for (size_t i : fila)
+    {
+        const Obstaculo& o = g_Obstaculos[i];
+        if (o.atingido && !o.no_chao)
+            continue;
+        forca += Atrito(o.tipo) * Massa(o.tipo) * GRAVIDADE;
+        massa += Massa(o.tipo);
+    }
+    g_Empurrados = (int)fila.size();
+
+    // Suavizado: os destroços quicam e o contato vai e volta
+    float k = std::min(1.0f, 6.0f * dt);
+    g_Carga      += (forca - g_Carga) * k;
+    g_MassaCarga += (massa - g_MassaCarga) * k;
+}
+
+// Velocidade máxima possível empurrando a carga atual (m/s)
+float VelocidadeMaximaComCarga()
+{
+    if (g_Carga >= TRACAO_MAXIMA)
+        return 0.0f; // pneus patinam: o carro não sai do lugar
+    return POTENCIA_MOTOR / std::max(1.0f, g_Carga);
 }
 
 static void AtualizarMoedas(float dt)
@@ -1089,12 +1225,32 @@ void Corrida_Atualizar(GLFWwindow* window, float dt)
     if (g_Fase == FASE_CORRENDO)
         alvo = (acelerador > 0.0f) ? 1.3f * cruzeiro : (acelerador < 0.0f) ? 7.0f : cruzeiro;
     float taxa = (alvo < g_Vel) ? (g_Fase == FASE_FIM ? 1.2f : 2.5f) : 0.9f;
-    g_Vel    += (alvo - g_Vel) * std::min(1.0f, taxa * dt);
+    if (V().chuva)
+        taxa *= 0.6f; // pista molhada: acelera e freia pior
+
+    float limite_carga = VelocidadeMaximaComCarga();
+    if (g_Carga > 50.0f && alvo > limite_carga)
+    {
+        // Empurrando destroços: o atrito deles freia o carro (a = F / m,
+        // com a massa do carro mais a da carga) até a velocidade que o motor
+        // consegue manter; abaixo dela, o que sobra da força acelera
+        float massa_total = MASSA_JOGADOR + g_MassaCarga;
+        if (g_Vel > limite_carga)
+            g_Vel = std::max(limite_carga, g_Vel - g_Carga / massa_total * dt);
+        else
+        {
+            float sobra = std::max(0.0f, std::min(TRACAO_MAXIMA, POTENCIA_MOTOR / std::max(g_Vel, 1.0f)) - g_Carga);
+            g_Vel = std::min(limite_carga, g_Vel + sobra / massa_total * dt);
+        }
+    }
+    else
+        g_Vel += (alvo - g_Vel) * std::min(1.0f, taxa * dt);
     g_Freando = (alvo < g_Vel - 0.5f) || g_Fase != FASE_CORRENDO;
     g_PosCarro.z -= g_Vel * dt;
 
-    // Movimento lateral com inércia, limitado às bordas da pista
-    g_VelLateral += (8.0f * lateral - g_VelLateral) * std::min(1.0f, 10.0f * dt);
+    // Movimento lateral com inércia, limitado às bordas da pista. Na chuva a
+    // aderência é menor: o carro demora a responder e continua deslizando.
+    g_VelLateral += (8.0f * lateral - g_VelLateral) * std::min(1.0f, V().aderencia * dt);
     g_PosCarro.x += g_VelLateral * dt;
     float limite = MEIA_PISTA - 0.85f;
     if (std::fabs(g_PosCarro.x) > limite)
@@ -1103,8 +1259,33 @@ void Corrida_Atualizar(GLFWwindow* window, float dt)
         g_VelLateral = 0.0f;
     }
 
-    // Rodas: ângulo = distância percorrida / raio
-    g_GiroRodas += g_Vel * dt / RAIO_RODA;
+    // Rodas: ângulo = distância percorrida / raio. Presas atrás de muito
+    // entulho, as rodas patinam (giram sem o carro andar).
+    bool patinando = g_Fase == FASE_CORRENDO && g_Carga >= TRACAO_MAXIMA && acelerador >= 0.0f;
+    g_GiroRodas += (patinando ? std::max(g_Vel, 12.0f) : g_Vel) * dt / RAIO_RODA;
+    if (patinando)
+        g_Tremor = std::max(g_Tremor, 0.25f);
+
+    // Partículas contínuas (baseadas em dt: tantas por segundo)
+    static float acumulado_pneu = 0.0f, acumulado_chuva = 0.0f;
+    if (patinando) // fumaça saindo das rodas de trás
+    {
+        acumulado_pneu += 40.0f * dt;
+        for (; acumulado_pneu >= 1.0f; acumulado_pneu -= 1.0f)
+        {
+            float lado = (Aleatorio() < 0.5f) ? -0.86f : 0.86f;
+            Particulas_Emitir(PART_FUMACA, g_PosCarro + glm::vec3(lado, 0.2f, 1.3f), glm::vec3(0.0f, 0.4f, 1.2f), 0.6f, 1);
+        }
+    }
+    if (V().chuva) // gotas batendo na pista à frente do carro
+    {
+        acumulado_chuva += 90.0f * dt;
+        for (; acumulado_chuva >= 1.0f; acumulado_chuva -= 1.0f)
+        {
+            glm::vec3 p(MEIA_PISTA * (2.0f * Aleatorio() - 1.0f), 0.02f, g_PosCarro.z - 3.0f - 30.0f * Aleatorio());
+            Particulas_Emitir(PART_RESPINGO, p, glm::vec3(0.0f, 1.6f, 0.0f), 0.7f, 1);
+        }
+    }
 
     g_Invulneravel = std::max(0.0f, g_Invulneravel - dt);
     g_Tremor       = std::max(0.0f, g_Tremor - 2.0f * dt);
@@ -1118,380 +1299,8 @@ void Corrida_Atualizar(GLFWwindow* window, float dt)
     }
 
     AtualizarObstaculos(dt);
+    CalcularCarga(dt);
     AtualizarMoedas(dt);
     AtualizarCamera(dt);
 }
 
-// ---------------------------------------------------------------------------
-// Câmera e iluminação
-
-glm::mat4 Corrida_MatrizView()
-{
-    // Tremor da câmera depois de uma batida
-    glm::vec3 tremor = g_Tremor * glm::vec3(0.18f * std::sin(g_TempoTotal * 53.0f),
-                                            0.12f * std::sin(g_TempoTotal * 41.0f), 0.0f);
-    glm::vec3 c = g_CamPos + tremor;
-    glm::vec3 v = g_CamAlvo - c;
-    return Matrix_Camera_View(glm::vec4(c, 1.0f), glm::vec4(v, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f));
-}
-
-glm::vec3 Corrida_CorCeu()
-{
-    return glm::vec3(0.60f, 0.78f, 0.95f);
-}
-
-static void EnviarIluminacao()
-{
-    // Tarde de sol: luz direcional do sol + ambiente. A lâmpada da casa fica
-    // apagada e longe. A neblina tem a cor do céu (em espaço linear), para a
-    // estrada "sumir" no horizonte.
-    glUniform4f(g_sun_direction_uniform, -0.45f, 0.80f, -0.40f, 0.0f);
-    glUniform3f(g_sun_color_uniform, 1.0f, 0.95f, 0.85f);
-    glUniform3f(g_ambient_color_uniform, 0.28f, 0.30f, 0.34f);
-    glUniform1i(g_lamp_count_uniform, 0);
-    glUniform3f(g_lamp_color_uniform, 0.0f, 0.0f, 0.0f);
-    glUniform1f(g_time_uniform, g_TempoTotal);
-    glUniform1i(g_tv_on_uniform, 0);
-
-    glm::vec3 neblina = glm::pow(Corrida_CorCeu(), glm::vec3(2.2f));
-    glUniform4f(g_fog_uniform, neblina.r, neblina.g, neblina.b, 0.0085f);
-    SemBrilho();
-}
-
-// ---------------------------------------------------------------------------
-// Desenho da estrada e do cenário
-
-static void Arvore(float x, float z, float h)
-{
-    // Mesmo "billboard" das plantas do jardim: dois planos cruzados com a
-    // textura de folhagem (o fundo azul é descartado no shader)
-    glm::mat4 base = Matrix_Translate(x, -0.18f * h, z);
-    Caixa(base,                              MAT_FOLHAGEM, glm::vec3(-h / 2, 0.0f, -0.002f), glm::vec3(h / 2, h, 0.002f));
-    Caixa(base * Matrix_Rotate_Y(PI / 2.0f), MAT_FOLHAGEM, glm::vec3(-h / 2, 0.0f, -0.002f), glm::vec3(h / 2, h, 0.002f));
-}
-
-static void Poste(float x, float z)
-{
-    // O braço aponta para o centro da pista
-    glm::mat4 M = Matrix_Translate(x, 0.0f, z) * Matrix_Rotate_Y(x > 0.0f ? -PI / 2.0f : PI / 2.0f);
-    Cor(glm::vec3(0.62f, 0.64f, 0.66f)); // aço galvanizado
-    Caixa(M, MAT_ACO, glm::vec3(-0.07f, 0.0f, -0.07f), glm::vec3(0.07f, 5.5f, 0.07f));
-    Caixa(M, MAT_ACO, glm::vec3(-0.04f, 5.35f, 0.0f), glm::vec3(0.04f, 5.45f, 1.6f));
-    Cor(glm::vec3(0.92f, 0.92f, 0.85f));
-    Caixa(M, MAT_PINTURA, glm::vec3(-0.15f, 5.25f, 1.3f), glm::vec3(0.15f, 5.40f, 1.8f));
-}
-
-// Casa da beira da estrada: estilo sorteado pelo índice do bloco (sempre o
-// mesmo para o mesmo bloco), de frente para a pista
-static void CasaBeiraEstrada(float x, float z, int k, int sal, bool detalhes)
-{
-    static const glm::vec3 paredes[] = {
-        glm::vec3(0.93f, 0.85f, 0.60f), glm::vec3(0.72f, 0.83f, 0.66f), glm::vec3(0.92f, 0.92f, 0.88f),
-        glm::vec3(0.93f, 0.74f, 0.70f), glm::vec3(0.62f, 0.72f, 0.84f), glm::vec3(0.88f, 0.80f, 0.70f),
-    };
-    static const glm::vec3 telhados[] = {
-        glm::vec3(0.62f, 0.26f, 0.18f), glm::vec3(0.32f, 0.32f, 0.35f), glm::vec3(0.45f, 0.30f, 0.22f),
-        glm::vec3(0.26f, 0.33f, 0.46f),
-    };
-    EstiloCasa e;
-    e.largura      = 8.0f + 3.0f * Hash(k, sal + 1);
-    e.profundidade = 7.0f + 1.5f * Hash(k, sal + 2);
-    e.andares      = (Hash(k, sal + 3) < 0.4f) ? 2 : 1;
-    float p = Hash(k, sal + 4);
-    e.parede       = (p < 0.25f) ? PAREDE_TIJOLO : (p < 0.5f) ? PAREDE_TABUAS : PAREDE_REBOCO;
-    e.cor_parede   = paredes[std::min(5, (int)(Hash(k, sal + 5) * 6.0f))];
-    e.cor_telhado  = telhados[std::min(3, (int)(Hash(k, sal + 6) * 4.0f))];
-    e.cor_porta    = glm::vec3(0.30f + 0.5f * Hash(k, sal + 7), 0.18f, 0.12f);
-    e.garagem      = Hash(k, sal + 8) < 0.4f;
-    e.chamine      = Hash(k, sal + 9) < 0.5f;
-    // A frente da casa (+z no modelo) fica virada para a pista (eixo x)
-    float rot = (x > 0.0f) ? -PI / 2.0f : PI / 2.0f;
-    Cenario_Casa(Matrix_Translate(x, 0.0f, z) * Matrix_Rotate_Y(rot), e, detalhes);
-}
-
-static void DesenharEstrada()
-{
-    g_CenarioNoite = false; // a corrida é sempre à tarde
-
-    glm::mat4 I = Matrix_Identity();
-    int k0 = (int)std::floor((g_PosCarro.z - VISTA_FRENTE) / TAM_BLOCO);
-    int k1 = (int)std::floor((g_PosCarro.z + 30.0f) / TAM_BLOCO);
-
-    for (int k = k0; k <= k1; ++k)
-    {
-        float z0 = k * TAM_BLOCO, z1 = z0 + TAM_BLOCO;
-
-        // Pista (textura com as faixas já pintadas), meio-fio e gramado
-        Caixa(I, MAT_PISTA, glm::vec3(-MEIA_PISTA - 0.4f, -0.10f, z0), glm::vec3(MEIA_PISTA + 0.4f, 0.0f, z1));
-        Cor(glm::vec3(0.70f, 0.70f, 0.68f));
-        for (int s = -1; s <= 1; s += 2)
-        {
-            Caixa(I, MAT_CONCRETO, glm::vec3(s * (MEIA_PISTA + 0.4f), -0.10f, z0), glm::vec3(s * (MEIA_PISTA + 0.6f), 0.12f, z1));
-            Caixa(I, MAT_GRAMA,   glm::vec3(s * (MEIA_PISTA + 0.6f), -0.12f, z0), glm::vec3(s * 70.0f, 0.0f, z1));
-        }
-
-        // As faixas (bordas e divisórias tracejadas) já vêm desenhadas na
-        // textura da pista (MAT_PISTA no fragment shader).
-
-        // Cenário sorteado pelo índice do bloco (sempre o mesmo para o mesmo
-        // k): postes, árvores (planas e 3D), arbustos, pedras, cercas,
-        // outdoors e casas (veja cenario.h)
-        Poste((k & 1) ? MEIA_PISTA + 1.2f : -MEIA_PISTA - 1.2f, z0 + 12.0f);
-
-        // Nível de detalhe pela distância: a neblina já esconde metade da cor
-        // a ~100 m, então os objetos pequenos de longe não são desenhados
-        float distancia = g_PosCarro.z - z1;
-        bool perto   = distancia < 90.0f;
-        bool medio   = distancia < 110.0f;
-        bool visivel = distancia < 150.0f;
-
-        for (int s = -1; s <= 1; s += 2)
-        {
-            int base = (s + 1) * 50; // "sal" diferente para cada lado da pista
-            bool tem_casa = Hash(k, base + 40) < 0.45f;
-            float limite_arvores = tem_casa ? 12.0f : 22.0f; // árvores não entram na casa
-
-            for (int j = 0; j < 2; ++j)
-            {
-                int sal = base + j;
-                float x = s * (MEIA_PISTA + 5.0f + (limite_arvores - 4.0f) * Hash(k, sal));
-                float z = z0 + TAM_BLOCO * Hash(k, sal + 5);
-                Arvore(x, z, 5.0f + 4.0f * Hash(k, sal + 7));
-            }
-            for (int j = 0; j < 2 && visivel; ++j) // árvores 3D: uma de copa redonda e um pinheiro
-            {
-                int sal = base + 10 + j;
-                float x = s * (MEIA_PISTA + 6.0f + (limite_arvores - 5.0f) * Hash(k, sal));
-                float z = z0 + TAM_BLOCO * Hash(k, sal + 5);
-                Cenario_Arvore(Matrix_Translate(x, 0.0f, z), 5.5f + 3.5f * Hash(k, sal + 7), j, Hash(k, sal + 9));
-            }
-            for (int j = 0; j < 2 && perto; ++j) // arbustos perto do meio-fio
-            {
-                int sal = base + 20 + j;
-                float x = s * (MEIA_PISTA + 2.0f + 1.0f * Hash(k, sal));
-                float z = z0 + TAM_BLOCO * Hash(k, sal + 5);
-                Cenario_Arbusto(Matrix_Translate(x, 0.0f, z), 0.8f + 0.5f * Hash(k, sal + 7), Hash(k, sal + 9));
-            }
-            if (perto && Hash(k, base + 30) < 0.5f)
-                Cenario_Pedra(Matrix_Translate(s * (MEIA_PISTA + 3.0f + 3.0f * Hash(k, base + 31)), 0.0f,
-                                               z0 + TAM_BLOCO * Hash(k, base + 32)),
-                              0.4f + 0.5f * Hash(k, base + 33), Hash(k, base + 34));
-            if (Hash(k, base + 35) < 0.35f) // cerca branca ao longo da pista
-                Cenario_Cerca(Matrix_Translate(s * (MEIA_PISTA + 4.2f), 0.0f, z0 + 2.0f) * Matrix_Rotate_Y(-PI / 2.0f), 20.0f, perto);
-            if (Hash(k, base + 36) < 0.15f) // outdoor de frente para quem vem pela pista
-            {
-                static const glm::vec3 fundos[] = { glm::vec3(0.15f, 0.35f, 0.75f), glm::vec3(0.85f, 0.20f, 0.15f),
-                                                    glm::vec3(0.15f, 0.55f, 0.30f), glm::vec3(0.95f, 0.75f, 0.10f) };
-                int c = std::min(3, (int)(Hash(k, base + 37) * 4.0f));
-                Cenario_Outdoor(Matrix_Translate(s * (MEIA_PISTA + 8.0f), 0.0f, z0 + 6.0f) * Matrix_Rotate_Y(-s * 0.35f),
-                                fundos[c], fundos[(c + 2) % 4]);
-            }
-            if (tem_casa)
-                CasaBeiraEstrada(s * (MEIA_PISTA + 20.0f + 6.0f * Hash(k, base + 50)), z0 + 12.0f, k, base + 60, medio);
-        }
-    }
-}
-
-static void DesenharObstaculo(const Obstaculo& o)
-{
-    // Posição + orientação calculadas pela física (identidade se parado)
-    glm::mat4 M = MatrizObstaculo(o);
-
-    const glm::vec3 laranja(0.98f, 0.42f, 0.05f), branco(0.95f, 0.95f, 0.95f);
-
-    switch (o.tipo)
-    {
-        case OBS_CONE:
-            // Pilha de caixas cada vez menores, plástico laranja com faixa branca
-            Cor(laranja);
-            Caixa(M, MAT_PLASTICO, glm::vec3(-0.28f, 0.00f, -0.28f), glm::vec3(0.28f, 0.05f, 0.28f));
-            Caixa(M, MAT_PLASTICO, glm::vec3(-0.20f, 0.05f, -0.20f), glm::vec3(0.20f, 0.30f, 0.20f));
-            Caixa(M, MAT_PLASTICO, glm::vec3(-0.11f, 0.48f, -0.11f), glm::vec3(0.11f, 0.66f, 0.11f));
-            Caixa(M, MAT_PLASTICO, glm::vec3(-0.06f, 0.66f, -0.06f), glm::vec3(0.06f, 0.80f, 0.06f));
-            Cor(branco);
-            Caixa(M, MAT_PLASTICO, glm::vec3(-0.155f, 0.30f, -0.155f), glm::vec3(0.155f, 0.48f, 0.155f));
-            break;
-
-        case OBS_CAIXAS:
-            Caixa(M, MAT_MADEIRA, glm::vec3(-0.65f, 0.0f, -0.65f), glm::vec3(0.65f, 1.1f, 0.65f));
-            Caixa(M * Matrix_Rotate_Y(0.4f), MAT_MADEIRA, glm::vec3(-0.4f, 1.1f, -0.4f), glm::vec3(0.4f, 1.75f, 0.4f));
-            break;
-
-        case OBS_BARREIRA:
-        {
-            Cor(glm::vec3(0.45f, 0.45f, 0.48f));
-            for (int s = -1; s <= 1; s += 2) // pés
-            {
-                Caixa(M, MAT_ACO, glm::vec3(s * 1.0f - 0.05f, 0.0f, -0.05f), glm::vec3(s * 1.0f + 0.05f, 1.05f, 0.05f));
-                Caixa(M, MAT_ACO, glm::vec3(s * 1.0f - 0.08f, 0.0f, -0.25f), glm::vec3(s * 1.0f + 0.08f, 0.06f, 0.25f));
-            }
-            // Placa de madeira pintada, listrada vermelho/branco
-            for (int i = 0; i < 6; ++i)
-            {
-                Cor((i % 2) ? branco : glm::vec3(0.85f, 0.10f, 0.08f));
-                float x0 = -1.2f + 0.4f * i;
-                Caixa(M, MAT_MADEIRA_PINTADA, glm::vec3(x0, 0.6f, -0.07f), glm::vec3(x0 + 0.4f, 1.05f, 0.07f));
-            }
-            break;
-        }
-
-        case OBS_CARRO:
-            // Anda no sentido -z: a frente do modelo (+z) é girada 180 graus
-            Corrida_DesenharCarro(M * Matrix_Rotate_Y(PI), o.cor, g_TempoTotal * o.vel_z / RAIO_RODA, 0.0f, o.fase > 0.5f);
-            break;
-    }
-}
-
-static void DesenharMoedas()
-{
-    for (const Moeda& m : g_ListaMoedas)
-    {
-        // Gira em torno de Y e flutua; ao ser coletada sobe e encolhe
-        float s = m.coletada ? std::max(0.0f, 1.0f - m.t_coleta / 0.4f) : 1.0f;
-        float y = m.pos.y + (m.coletada ? 5.0f * m.t_coleta : 0.12f * std::sin(3.0f * g_TempoTotal + m.pos.z));
-        glm::mat4 M = Matrix_Translate(m.pos.x, y, m.pos.z)
-                    * Matrix_Rotate_Y(4.0f * g_TempoTotal + 0.3f * m.pos.z)
-                    * Matrix_Scale(RAIO_MOEDA * s, RAIO_MOEDA * s, 0.08f * s);
-        Cena_DesenharObjeto("the_sphere", M, MAT_MOEDA);
-    }
-}
-
-void Corrida_Desenhar()
-{
-    EnviarIluminacao();
-
-    DesenharEstrada();
-
-    for (const Obstaculo& o : g_Obstaculos)
-        DesenharObstaculo(o);
-
-    DesenharMoedas();
-
-    // Carro do jogador: inclina na direção da curva; pisca depois de uma batida
-    bool pisca = g_Invulneravel > 0.0f && std::fmod(g_Invulneravel, 0.2f) < 0.1f;
-    if (!pisca)
-    {
-        glm::mat4 M = Matrix_Translate(g_PosCarro.x, 0.0f, g_PosCarro.z)
-                    * Matrix_Rotate_Y(PI - 0.035f * g_VelLateral)
-                    * Matrix_Rotate_Z(-0.012f * g_VelLateral);
-        Corrida_DesenharCarro(M, COR_CARRO_JOGADOR, g_GiroRodas, -0.06f * g_VelLateral, g_Freando);
-    }
-
-    // Desliga a neblina para o resto do quadro (interface)
-    glUniform4f(g_fog_uniform, 0.0f, 0.0f, 0.0f, 0.0f);
-}
-
-// ---------------------------------------------------------------------------
-// Interface
-
-static void TextoCentralizado(GLFWwindow* window, const std::string& s, float y, float escala)
-{
-    float cw = UI_LarguraCaractere(window) * escala;
-    TextRendering_PrintString(window, s, -0.5f * cw * s.size(), y, escala);
-}
-
-void Corrida_DesenharHUD(GLFWwindow* window)
-{
-    if (!g_Ativa)
-        return;
-
-    float lh = UI_AlturaLinha(window);
-    float cw = UI_LarguraCaractere(window);
-    const glm::vec3 fundo(0.86f, 0.89f, 0.94f), borda(0.30f, 0.38f, 0.55f);
-
-    // --- Placar (faixa no topo da tela) ---
-    float topo_y0 = 1.0f - 2.6f * lh;
-    float y1 = 1.0f - 0.85f * lh, y2 = 1.0f - 1.85f * lh;
-
-    UI_Comecar();
-    UI_Retangulo(-1.0f, topo_y0 - 0.01f, 1.0f, 1.0f, borda);
-    UI_Retangulo(-1.0f, topo_y0, 1.0f, 1.0f, fundo);
-    // Vidas: quadrados vermelhos (cinza = perdida)
-    for (int i = 0; i < VIDAS; ++i)
-    {
-        float x0 = 0.50f + 6.5f * cw + i * 2.4f * cw;
-        glm::vec3 c = (i < g_Vidas) ? glm::vec3(0.90f, 0.15f, 0.20f) : glm::vec3(0.60f, 0.62f, 0.66f);
-        UI_Retangulo(x0, y2 - 0.35f * lh, x0 + 1.6f * cw, y2 + 0.35f * lh, c);
-    }
-    // Barra de tempo restante
-    float frac = 1.0f - std::min(1.0f, g_TempoCorrida / TEMPO_EVENTO);
-    UI_Retangulo(-0.15f, y2 - 0.28f * lh, 0.40f, y2 + 0.28f * lh, glm::vec3(0.25f, 0.27f, 0.32f));
-    if (frac > 0.0f)
-        UI_Retangulo(-0.15f, y2 - 0.28f * lh, -0.15f + 0.55f * frac, y2 + 0.28f * lh,
-                     frac > 0.25f ? glm::vec3(0.25f, 0.70f, 0.95f) : glm::vec3(0.95f, 0.45f, 0.20f));
-    UI_Terminar();
-
-    char buf[64];
-    UI_Texto(window, "EVENTO BONUS: CORRIDA", -0.97f, y1);
-    snprintf(buf, sizeof(buf), "Moedas: %d", g_Moedas);
-    UI_Texto(window, buf, -0.97f, y2);
-    snprintf(buf, sizeof(buf), "Distancia: %d m", (int)(-g_PosCarro.z));
-    UI_Texto(window, buf, -0.60f, y2);
-    snprintf(buf, sizeof(buf), "Tempo: %2d s", (int)std::ceil(TEMPO_EVENTO - std::min(TEMPO_EVENTO, g_TempoCorrida)));
-    UI_Texto(window, buf, -0.15f, y1);
-    snprintf(buf, sizeof(buf), "%3d km/h", (int)(g_Vel * 3.6f));
-    UI_Texto(window, buf, 0.25f, y1);
-    UI_Texto(window, "Vidas", 0.50f, y2);
-
-    // --- Controles (rodapé) ---
-    if (g_Fase != FASE_FIM)
-    {
-        std::string ajuda = "A/D ou setas: desviar   W/S: acelerar/frear   Esc: encerrar";
-        UI_Comecar();
-        UI_Retangulo(-1.0f, -1.0f, 1.0f, -1.0f + 1.3f * lh, fundo);
-        UI_Terminar();
-        UI_Texto(window, ajuda, -0.97f, -1.0f + 0.65f * lh);
-    }
-
-    // --- Contagem regressiva e mensagens (texto grande no centro) ---
-    std::string grande;
-    if (g_Fase == FASE_CONTAGEM)
-        grande = std::to_string(std::max(1, (int)std::ceil(TEMPO_CONTAGEM - g_TempoFase)));
-    else if (g_TempoMensagem > 0.0f && g_Fase == FASE_CORRENDO)
-        grande = g_Mensagem;
-
-    if (!grande.empty())
-    {
-        float escala = 3.0f;
-        float largura = cw * escala * (grande.size() + 1);
-        UI_Comecar();
-        UI_Retangulo(-largura / 2, 0.25f, largura / 2, 0.25f + lh * escala * 1.1f, fundo);
-        UI_Terminar();
-        TextoCentralizado(window, grande, 0.25f + 0.3f * lh * escala, escala);
-    }
-
-    // --- Tela de resultado ---
-    if (g_Fase == FASE_FIM && g_TempoFase > 0.6f)
-    {
-        std::vector<std::string> linhas;
-        linhas.push_back("FIM DO EVENTO BONUS");
-        linhas.push_back(g_MotivoFim == 0 ? "Tempo esgotado!" : g_MotivoFim == 1 ? "O carro bateu demais!" : "Corrida encerrada.");
-        linhas.push_back("");
-        snprintf(buf, sizeof(buf), "Moedas coletadas: %d (carteira: %d)", g_Moedas, Loja_Moedas());
-        linhas.push_back(buf);
-        snprintf(buf, sizeof(buf), "Distancia: %d m", (int)(-g_PosCarro.z));     linhas.push_back(buf);
-        snprintf(buf, sizeof(buf), "Batidas: %d", g_Batidas);                    linhas.push_back(buf);
-        snprintf(buf, sizeof(buf), "Recorde: %d moedas%s", g_Recorde, g_NovoRecorde ? " (NOVO!)" : "");
-        linhas.push_back(buf);
-        snprintf(buf, sizeof(buf), "Diversao +%d%%   Humor +%d%%", (int)std::round(100.0f * g_Recompensa),
-                 (int)std::round(100.0f * g_RecompensaHumor));
-        linhas.push_back(buf);
-        linhas.push_back("");
-        linhas.push_back("[Enter] voltar para casa");
-
-        size_t maior = 0;
-        for (const std::string& l : linhas)
-            maior = std::max(maior, l.size());
-        float meia_l = 0.5f * cw * (maior + 4);
-        float altura = lh * (linhas.size() + 1.5f);
-        float y_topo = 0.5f * altura;
-
-        UI_Comecar();
-        UI_Retangulo(-meia_l - 0.01f, -y_topo - 0.013f, meia_l + 0.01f, y_topo + 0.013f, borda);
-        UI_Retangulo(-meia_l, -y_topo, meia_l, y_topo, fundo);
-        UI_Terminar();
-
-        for (size_t i = 0; i < linhas.size(); ++i)
-            TextoCentralizado(window, linhas[i], y_topo - (i + 1.4f) * lh, 1.0f);
-    }
-}

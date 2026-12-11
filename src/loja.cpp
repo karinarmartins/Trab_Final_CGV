@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <glm/glm.hpp>
@@ -33,6 +34,7 @@ static const ItemLoja ITENS[] = {
     { MESA,           "Mesa",               90,  1 },
     { PIA,            "Pia",               110,  8 },
     { VASO_SANITARIO, "Vaso sanitario",    120,  7 },
+    { CHUVEIRO,       "Chuveiro",          150, -1 },
     { SOFA,           "Sofa",              180,  3 },
     { TELEVISAO,      "Televisao",         200,  0 },
     { CAMA,           "Cama",              220,  4 },
@@ -62,6 +64,11 @@ int Loja_Moedas()
 void Loja_Ganhar(int moedas)
 {
     g_Moedas += moedas;
+}
+
+void Loja_DefinirMoedas(int moedas)
+{
+    g_Moedas = std::max(0, moedas);
 }
 
 bool Loja_Gastar(int moedas)

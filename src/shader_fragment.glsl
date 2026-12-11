@@ -61,7 +61,12 @@ uniform mat4 projection;
 #define MAT_ROCHA          43
 #define MAT_PAPELAO        44
 #define MAT_PIZZA          45
+#define MAT_PARTICULA      46
 uniform int object_id;
+
+// Partículas (veja particulas.h): x = opacidade, y = 1 se escurece com a
+// luz da cena, z = onde começa a borda suave (0 a 1)
+uniform vec4 particula;
 
 // Cor base de MAT_LATARIA e MAT_PINTURA (carros, cones, placas...), em
 // espaço linear
@@ -77,6 +82,7 @@ uniform vec3 object_scale;
 
 // Destaque (modo decoração / interface): rgb = cor, a = intensidade
 uniform vec4 highlight;
+uniform float emissao_hdr; // multiplica a cor das luzes (MAT_UI): > 1 na cena, 1 na interface
 
 // Parâmetros da axis-aligned bounding box (AABB) do modelo
 uniform vec4 bbox_min;
@@ -90,6 +96,15 @@ uniform vec3 ambient_color;
 uniform vec4 lamp_position[MAX_LAMPADAS]; // xyz = posição de cada lâmpada acesa (luz pontual), w = intensidade
 uniform int  lamp_count;                  // quantas posições acima são válidas
 uniform vec3 lamp_color;
+
+// Faróis do carro na corrida: holofotes (spotlights). Só iluminam dentro de
+// um cone em volta de "farol_dir", e a luz cai devagar com a distância (o
+// facho vai longe).
+#define MAX_FAROIS 2
+uniform int  farol_count;
+uniform vec4 farol_pos[MAX_FAROIS]; // xyz = posição, w = intensidade
+uniform vec4 farol_dir;             // para onde o carro aponta (normalizado, um pouco para baixo)
+uniform vec3 farol_color;
 
 // Cômodo de um ponto (mesma função Cena_Comodo de cena.cpp): 0 = fora da
 // casa, 1 = sala/cozinha, 2 = quarto, 3 = banheiro. As paredes bloqueiam a
@@ -114,16 +129,25 @@ uniform int   tv_on;
 
 // Imagens de textura (ordem de carregamento em main.cpp). Todas são da
 // coleção hand-painted do OpenGameArt.org (veja data/FONTES.txt).
-uniform sampler2D TextureImage0; // piso de madeira (tábuas)
-uniform sampler2D TextureImage1; // piso do banheiro (pedra)
-uniform sampler2D TextureImage2; // parede interna
-uniform sampler2D TextureImage3; // tijolo
-uniform sampler2D TextureImage4; // madeira escura dos móveis
-uniform sampler2D TextureImage5; // tecido vermelho (sofá, cama)
+// As 7 texturas pequenas (128x128) que se repetem pela casa ficam juntas em
+// um texture array: ocupam uma unidade de textura só, o que deixa espaço
+// para o shadow map sem passar do limite de 16 unidades do OpenGL 3.3.
+uniform sampler2DArray TexturasCasa;
+#define CASA_PISO_MADEIRA    0.0 // piso de madeira (tábuas)
+#define CASA_PISO_PEDRA      1.0 // piso do banheiro (pedra)
+#define CASA_PAREDE          2.0 // parede interna
+#define CASA_TIJOLO          3.0 // tijolo
+#define CASA_MADEIRA         4.0 // madeira escura dos móveis
+#define CASA_TECIDO_VERMELHO 5.0 // tecido vermelho (sofá, cama)
+#define CASA_TECIDO_BRANCO   6.0 // tecido branco (travesseiros, roupa, cúpula)
+vec4 TexCasa(float camada, vec2 uv)
+{
+    return texture(TexturasCasa, vec3(uv, camada));
+}
+
 uniform sampler2D TextureImage6; // grama
 uniform sampler2D TextureImage7; // pedra (calçada)
 uniform sampler2D TextureImage8; // árvore (folhagem, fundo azul)
-uniform sampler2D TextureImage9; // tecido branco (travesseiros, roupa, cúpula)
 uniform sampler2D TextureImage10; // pele da personagem (rosto pintado, batom)
 uniform sampler2D TextureImage11; // cabelo da personagem (tons de cinza)
 uniform sampler2D TextureImage12; // olhos da personagem
@@ -183,6 +207,97 @@ vec3 CorTingida(float camada, float metros_por_repeticao)
     return base_color * 2.0 * detalhe;
 }
 
+// --- Sombras (shadow mapping; veja sombras.h) --------------------------------
+// passo_sombra = desenhando do ponto de vista do sol (só a profundidade
+// importa). sombra_ativa = ler o mapa no desenho normal (desligado na
+// corrida e com a tecla G).
+uniform bool passo_sombra;
+uniform int  sombra_ativa;
+uniform mat4 matriz_sombra;   // mundo -> espaço de recorte do sol
+uniform float texel_sombra;   // lado de um texel do mapa, em metros
+uniform sampler2DShadow MapaSombra;
+
+// Quanto do sol chega ao ponto p (0 = sombra, 1 = sol direto). n = normal e
+// l = direção do sol, os dois normalizados.
+float Sombra(vec4 p, vec4 n, vec4 l)
+{
+    if (sombra_ativa == 0)
+        return 1.0;
+
+    // "Normal offset": consulta o mapa num ponto levemente deslocado para
+    // fora da superfície (mais quando o sol bate rasante), o que evita que
+    // a superfície faça sombra nela mesma
+    float cos_l = clamp(dot(n, l), 0.0, 1.0);
+    vec4  q = p + n * texel_sombra * (1.5 + 3.0 * (1.0 - cos_l));
+
+    // Ortográfica: w = 1, não precisa dividir. NDC [-1, 1] -> [0, 1]
+    vec3 c = (matriz_sombra * q).xyz * 0.5 + 0.5;
+    if (c.z > 1.0)
+        return 1.0;
+
+    // PCF: média de 3x3 comparações vizinhas (cada uma ainda é filtrada
+    // bilinearmente pela GPU), para a borda da sombra não ficar serrilhada
+    vec2  t = 1.0 / vec2(textureSize(MapaSombra, 0));
+    float luz = 0.0;
+    for (int i = -1; i <= 1; ++i)
+        for (int j = -1; j <= 1; ++j)
+            luz += texture(MapaSombra, vec3(c.xy + vec2(i, j) * t, c.z - 0.00002));
+    luz /= 9.0;
+
+    // Some aos poucos perto da borda do mapa, em vez de acabar num corte
+    vec2  borda = min(c.xy, 1.0 - c.xy);
+    float fade  = smoothstep(0.0, 0.06, min(borda.x, borda.y));
+    return mix(1.0, luz, fade);
+}
+
+// --- Reflexo do céu (environment mapping) ------------------------------------
+// Os mesmos panoramas do domo do céu (veja shader_ceu_fragment.glsl), lidos
+// na direção refletida r = reflect(-v, n). Usado na lataria, nos vidros e na
+// pista molhada, com o termo de Fresnel de Schlick: a superfície reflete
+// pouco vista de frente e muito vista de lado.
+uniform sampler2DArray TexturasCeu;
+uniform vec3  ceu_pesos;
+uniform vec3  ceu_giros;
+uniform vec3  ceu_horizonte; // sRGB
+uniform float ceu_nevoa;
+uniform float pista_molhada; // 1 na chuva da corrida
+
+vec3 CorDoCeu(vec3 d)
+{
+    vec3 horizonte = pow(ceu_horizonte, vec3(2.2));
+    vec3 ceu = vec3(0.0);
+    for (int k = 0; k < 3; ++k)
+    {
+        float peso = (k == 0) ? ceu_pesos.x : (k == 1) ? ceu_pesos.y : ceu_pesos.z;
+        if (peso <= 0.0)
+            continue;
+        float giro = (k == 0) ? ceu_giros.x : (k == 1) ? ceu_giros.y : ceu_giros.z;
+        float u = atan(d.z, d.x) / (2.0 * M_PI) + giro;
+        float v = max(k == 1 ? 0.1 : 0.0, asin(clamp(d.y, 0.0, 1.0)) / (0.5 * M_PI));
+        ceu += peso * textureLod(TexturasCeu, vec3(u, v, float(k)), 0.0).rgb;
+    }
+    float h = smoothstep(mix(-0.02, 0.10, ceu_pesos.y), mix(0.18, 0.32, ceu_pesos.y), d.y); // como no domo
+    vec3 cor = mix(horizonte, ceu, h * (1.0 - ceu_nevoa));
+    // Abaixo do horizonte o reflexo é do chão: escuro e da cor da névoa
+    return mix(cor, 0.25 * horizonte, smoothstep(0.0, -0.35, d.y));
+}
+
+// Mistura o reflexo do céu na cor "cor". F0 = refletância vista de frente.
+vec3 ComReflexo(vec3 cor, vec4 n, vec4 v, float F0, float intensidade)
+{
+    float cos_v = max(0.0, dot(n.xyz, v.xyz));
+    float F = F0 + (1.0 - F0) * pow(1.0 - cos_v, 5.0);
+    vec3 r = reflect(-v.xyz, n.xyz);
+    return mix(cor, CorDoCeu(r), clamp(F * intensidade, 0.0, 1.0));
+}
+
+// true se x é NaN ou infinito, olhando os bits do float (o compilador do
+// shader pode "otimizar" isnan(x) assumindo que NaN não existe)
+bool Invalido(float x)
+{
+    return (floatBitsToUint(x) & 0x7F800000u) == 0x7F800000u;
+}
+
 // Ruído simples para texturas procedurais
 float Hash(vec3 p)
 {
@@ -191,10 +306,27 @@ float Hash(vec3 p)
 
 void main()
 {
+    // Passo do mapa de sombra: a cor não é gravada (o framebuffer só tem
+    // profundidade). Só as folhas das árvores precisam do teste da textura,
+    // para a sombra ter o formato da copa e não de um retângulo.
+    if (passo_sombra)
+    {
+        if (object_id == MAT_FOLHAGEM)
+        {
+            vec3 k = texture(TextureImage8, texcoords).rgb;
+            if (k.b > k.g + 0.02 && k.b > k.r + 0.05)
+                discard;
+        }
+        color = vec4(1.0);
+        return;
+    }
+
     vec4 camera_position = inverse(view) * vec4(0.0, 0.0, 0.0, 1.0);
 
     vec4 p = position_world;
     vec4 n = normalize(normal);
+    if (Invalido(n.x) || Invalido(n.y) || Invalido(n.z)) // normal nula ou NaN: evita pontos pretos
+        n = vec4(0.0, 1.0, 0.0, 0.0);
     vec4 v = normalize(camera_position - p);
 
     // Propriedades do material
@@ -207,37 +339,37 @@ void main()
 
     if (object_id == MAT_PISO_MADEIRA)
     {
-        Kd = texture(TextureImage0, ProjecaoPlanar(1.2)).rgb;
+        Kd = TexCasa(CASA_PISO_MADEIRA, ProjecaoPlanar(1.2)).rgb;
         modelo = 0;
     }
     else if (object_id == MAT_PISO_AZULEJO)
     {
-        Kd = texture(TextureImage1, ProjecaoPlanar(0.8)).rgb;
+        Kd = TexCasa(CASA_PISO_PEDRA, ProjecaoPlanar(0.8)).rgb;
         modelo = 0;
     }
     else if (object_id == MAT_PAREDE_INTERNA)
     {
-        Kd = texture(TextureImage2, ProjecaoPlanar(1.5)).rgb * vec3(1.30, 1.20, 1.00); // tom creme
+        Kd = TexCasa(CASA_PAREDE, ProjecaoPlanar(1.5)).rgb * vec3(1.30, 1.20, 1.00); // tom creme
         modelo = 0;
     }
     else if (object_id == MAT_PAREDE_TIJOLO)
     {
-        Kd = texture(TextureImage3, ProjecaoPlanar(1.2)).rgb;
+        Kd = TexCasa(CASA_TIJOLO, ProjecaoPlanar(1.2)).rgb;
         modelo = 0;
     }
     else if (object_id == MAT_MADEIRA)
     {
-        Kd = texture(TextureImage4, ProjecaoPlanar(0.8)).rgb;
+        Kd = TexCasa(CASA_MADEIRA, ProjecaoPlanar(0.8)).rgb;
         Ks = vec3(0.25); q = 25.0; modelo = 1;
     }
     else if (object_id == MAT_TECIDO)
     {
-        Kd = texture(TextureImage5, ProjecaoPlanar(0.4)).rgb;
+        Kd = TexCasa(CASA_TECIDO_VERMELHO, ProjecaoPlanar(0.4)).rgb;
         modelo = 0;
     }
     else if (object_id == MAT_TECIDO_CLARO)
     {
-        Kd = texture(TextureImage9, ProjecaoPlanar(0.4)).rgb * 0.95;
+        Kd = TexCasa(CASA_TECIDO_BRANCO, ProjecaoPlanar(0.4)).rgb * 0.95;
         modelo = 0;
     }
     else if (object_id == MAT_CERAMICA)
@@ -307,7 +439,7 @@ void main()
         vec4 d = position_model - c;
         float U = (atan(d.x, d.z) + M_PI) / (2.0 * M_PI);
         float V = (asin(d.y / length(d)) + M_PI_2) / M_PI;
-        Kd = texture(TextureImage9, vec2(U, V) * 2.0).rgb * vec3(1.0, 0.85, 0.6);
+        Kd = TexCasa(CASA_TECIDO_BRANCO, vec2(U, V) * 2.0).rgb * vec3(1.0, 0.85, 0.6);
         modelo = 3;
     }
     else if (object_id == MAT_PELE)
@@ -320,13 +452,13 @@ void main()
     else if (object_id == MAT_CAMISA)
     {
         // Tecido tingido de azul
-        Kd = texture(TextureImage9, ProjecaoPlanar(0.25)).rgb * vec3(0.20, 0.62, 0.55); // camiseta verde-água
+        Kd = TexCasa(CASA_TECIDO_BRANCO, ProjecaoPlanar(0.25)).rgb * vec3(0.20, 0.62, 0.55); // camiseta verde-água
         modelo = 0;
     }
     else if (object_id == MAT_CALCA)
     {
         // Calça jeans: tecido tingido de azul escuro
-        Kd = texture(TextureImage9, ProjecaoPlanar(0.25)).rgb * vec3(0.16, 0.22, 0.42);
+        Kd = TexCasa(CASA_TECIDO_BRANCO, ProjecaoPlanar(0.25)).rgb * vec3(0.16, 0.22, 0.42);
         modelo = 0;
     }
     else if (object_id == MAT_PLANTA)
@@ -371,7 +503,32 @@ void main()
         // Sombra de contato: disco escuro e semitransparente embaixo dos
         // objetos (esfera achatada). Mais escura no centro, some na borda.
         float r = length(position_model.xz);
-        color = vec4(0.0, 0.0, 0.0, 0.45 * (1.0 - smoothstep(0.35, 1.0, r)));
+        float alfa = 0.45 * (1.0 - smoothstep(0.35, 1.0, r));
+        // Some junto com o resto da cena na neblina (senão o disco preto
+        // fica "boiando" no chão onde os objetos já sumiram)
+        float dist = length(camera_position - p);
+        float nevoa = (fog.a > 0.0) ? 1.0 - exp(-(dist * fog.a) * (dist * fog.a))
+                                    : smoothstep(25.0, 70.0, dist);
+        color = vec4(0.0, 0.0, 0.0, alfa * (1.0 - nevoa));
+        return;
+    }
+    else if (object_id == MAT_PARTICULA)
+    {
+        // Billboard (plane.obj, de -1 a 1 em XZ): disco com a borda suave
+        float r    = length(position_model.xz);
+        float alfa = particula.x * (1.0 - smoothstep(particula.z, 1.0, r));
+        if (alfa < 0.004)
+            discard;
+        vec3 cor = base_color;
+        if (particula.y > 0.5) // fumaça e vapor: luz ambiente + um pouco do sol
+            cor *= ambient_color * 1.6 + sun_color * 0.55;
+        // Névoa, como no resto da cena
+        float dist  = length(camera_position - p);
+        float nevoa = (fog.a > 0.0) ? 1.0 - exp(-(dist * fog.a) * (dist * fog.a))
+                                    : smoothstep(25.0, 70.0, dist);
+        vec3 cor_nevoa = (fog.a > 0.0) ? fog.rgb : pow(fog_color, vec3(2.2));
+        cor = mix(cor, cor_nevoa, nevoa);
+        color = vec4(pow(cor, vec3(1.0 / 2.2)), alfa * (1.0 - 0.7 * nevoa));
         return;
     }
     else if (object_id == MAT_ASFALTO)
@@ -577,6 +734,10 @@ void main()
         if (dupla_face)
             difuso_sol = 0.45 + 0.55 * difuso_sol;
 
+        // Algo entre o ponto e o sol? (shadow mapping)
+        float sombra = Sombra(p, n, ls);
+        difuso_sol *= sombra;
+
         // Lâmpadas (luzes pontuais com atenuação pela distância): soma a
         // contribuição difusa e especular de cada luminária acesa
         vec3 difuso_lamps = vec3(0.0);
@@ -584,15 +745,17 @@ void main()
         int comodo = Comodo(p);
         for (int i = 0; i < lamp_count; ++i)
         {
-            if (Comodo(lamp_position[i]) != comodo)
-                continue; // parede no meio: a luz não chega
+            // Na casa, uma parede no meio bloqueia a luz. Na corrida (neblina
+            // ligada) não há cômodos: faróis e postes iluminam tudo.
+            if (fog.a == 0.0 && Comodo(lamp_position[i]) != comodo)
+                continue;
             vec4  dl  = vec4(lamp_position[i].xyz, 1.0) - p;
             float d   = length(dl);
             float att = lamp_position[i].w / (1.0 + 0.7 * d * d); // w = intensidade
             // Postes da rua (intensidade > 1.5): a luz sai em um cone para
             // baixo, que forma um círculo de luz no chão em volta do poste
             if (lamp_position[i].w > 1.5)
-                att *= smoothstep(0.5, 0.82, -dl.y / d); // cos(60 graus) a cos(35 graus)
+                att *= smoothstep(0.5, 0.82, dl.y / d); // dl aponta para a lâmpada (acima): cos(60) a cos(35 graus)
             vec4  ll  = dl / d;
             float difuso_lamp = max(0.0, dot(n, ll));
             difuso_lamps += lamp_color * att * difuso_lamp;
@@ -601,6 +764,20 @@ void main()
                 vec4 hl = normalize(ll + v);
                 esp_lamps += lamp_color * att * pow(max(0.0, dot(n, hl)), q);
             }
+        }
+
+        // Faróis (holofotes): cone de ~25 graus, com a borda suave
+        for (int i = 0; i < farol_count; ++i)
+        {
+            vec4  dl = vec4(farol_pos[i].xyz, 1.0) - p;
+            float d  = length(dl);
+            vec4  ll = dl / d;
+            float cone = smoothstep(0.90, 0.975, dot(-ll, farol_dir)); // cos(25) a cos(13 graus)
+            float att  = farol_pos[i].w * cone / (1.0 + 0.012 * d * d);
+            float dif  = max(0.0, dot(n, ll));
+            difuso_lamps += farol_color * att * dif;
+            if (modelo == 1 && dif > 0.0)
+                esp_lamps += farol_color * att * pow(max(0.0, dot(n, normalize(ll + v))), q);
         }
 
         // Luz ambiente "hemisférica": superfícies viradas para cima recebem
@@ -614,11 +791,19 @@ void main()
         {
             // Blinn-Phong: soma o termo especular (vetor "half-way" h)
             vec4 hs = normalize(ls + v);
-            float esp_sol = (difuso_sol > 0.0) ? pow(max(0.0, dot(n, hs)), q) : 0.0;
+            float esp_sol = (difuso_sol > 0.0) ? sombra * pow(max(0.0, dot(n, hs)), q) : 0.0;
             cor += Ks * (sun_color * esp_sol + esp_lamps);
         }
 
         cor += emissao;
+
+        // Reflexo do céu: verniz da lataria, vidros e asfalto molhado
+        if (object_id == MAT_LATARIA)
+            cor = ComReflexo(cor, n, v, 0.05, 0.9);
+        else if (object_id == MAT_VIDRO)
+            cor = ComReflexo(cor, n, v, 0.08, 1.0);
+        else if (object_id == MAT_PISTA && pista_molhada > 0.5)
+            cor = ComReflexo(cor, n, v, 0.03, 0.85);
     }
 
     // Destaque: mistura a cor com a cor do destaque. Nos objetos com cor
@@ -626,6 +811,11 @@ void main()
     // define a cor; por isso a névoa vem DEPOIS, para luzes distantes
     // também sumirem na névoa (e não ficarem "soltas" no céu).
     cor = mix(cor, highlight.rgb, highlight.a);
+
+    // Luzes (faróis, postes, janelas acesas) mais fortes que o branco na
+    // cena, para o bloom; na interface 2D, emissao_hdr = 1
+    if (object_id == MAT_UI)
+        cor *= emissao_hdr;
 
     // Neblina da corrida: exponencial quadrática; quanto mais longe da
     // câmera, mais a cor se aproxima da cor do céu (esconde o fim da estrada)

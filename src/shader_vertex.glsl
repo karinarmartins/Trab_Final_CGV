@@ -46,6 +46,31 @@ int Comodo(vec4 p)
     return (p.z < 1.0) ? 2 : 3;
 }
 
+// Sombras (veja shader_fragment.glsl e sombras.h). Na estátua, que é
+// iluminada por vértice, a sombra também é consultada por vértice.
+uniform int  sombra_ativa;
+uniform mat4 matriz_sombra;
+uniform float texel_sombra;
+uniform sampler2DShadow MapaSombra;
+
+float SombraVertice(vec4 p, vec4 n)
+{
+    if (sombra_ativa == 0)
+        return 1.0;
+    vec3 c = (matriz_sombra * (p + n * texel_sombra * 3.0)).xyz * 0.5 + 0.5;
+    if (c.z > 1.0)
+        return 1.0;
+    return textureLod(MapaSombra, vec3(c.xy, c.z - 0.00002), 0.0); // fora do fragment shader, LOD explícito
+}
+
+// true se x é NaN ou infinito. Olha os bits do float (expoente todo em 1),
+// porque o compilador do shader pode "otimizar" um teste como isnan(x) ou
+// x > 0 assumindo que NaN não existe.
+bool Invalido(float x)
+{
+    return (floatBitsToUint(x) & 0x7F800000u) == 0x7F800000u;
+}
+
 // Saídas interpoladas pelo rasterizador
 out vec4 position_world;
 out vec4 position_model;
@@ -95,14 +120,19 @@ void main()
     {
         // Modelo de Blinn-Phong avaliado nos VÉRTICES (Gouraud).
         vec4 camera_position = inverse(view) * vec4(0.0, 0.0, 0.0, 1.0);
+        // (algumas normais da malha do coelho têm tamanho zero: normalize
+        // daria NaN, que vira um ponto preto na tela)
         vec4 n = normalize(normal);
+        if (Invalido(n.x) || Invalido(n.y) || Invalido(n.z))
+            n = vec4(0.0, 1.0, 0.0, 0.0);
         vec4 v = normalize(camera_position - position_world);
 
         // Sol
         vec4 ls = normalize(sun_direction);
         vec4 hs = normalize(ls + v);
-        gouraud_diffuse  += sun_color * max(0.0, dot(n, ls));
-        gouraud_specular += sun_color * pow(max(0.0, dot(n, hs)), 30.0);
+        float sombra = SombraVertice(position_world, n);
+        gouraud_diffuse  += sun_color * sombra * max(0.0, dot(n, ls));
+        gouraud_specular += sun_color * sombra * pow(max(0.0, dot(n, hs)), 30.0);
 
         // Lâmpadas
         int comodo = Comodo(position_world);
@@ -116,7 +146,7 @@ void main()
             // Postes da rua (intensidade > 1.5): a luz sai em um cone para
             // baixo, que forma um círculo de luz no chão em volta do poste
             if (lamp_position[i].w > 1.5)
-                att *= smoothstep(0.5, 0.82, -dl.y / d); // cos(60 graus) a cos(35 graus)
+                att *= smoothstep(0.5, 0.82, dl.y / d); // dl aponta para a lâmpada (acima): cos(60) a cos(35 graus)
             vec4  ll  = dl / d;
             vec4  hl  = normalize(ll + v);
             gouraud_diffuse  += lamp_color * att * max(0.0, dot(n, ll));

@@ -12,6 +12,16 @@
 //   - W/S ou setas cima/baixo:       acelera / freia
 //   - Esc:                           encerra o evento (e depois volta para casa)
 //
+// Cenários: tarde de sol, entardecer, noite (faróis e postes acesos), chuva
+// (pista escorregadia), neblina e hora do rush (trânsito). A hora do relógio
+// da casa decide se a corrida é de noite ou no entardecer; de dia o clima é
+// sorteado. Na contagem regressiva, as teclas 1 a 6 trocam o cenário. Os
+// cenários difíceis pagam um bônus sobre as moedas.
+//
+// Empurrar destroços custa força: o atrito de cada objeto arrastado freia o
+// carro e o motor (de potência limitada) só mantém uma velocidade menor. Com
+// muito entulho na frente os pneus patinam e o carro para.
+//
 // O evento dura TEMPO_EVENTO segundos ou até o carro bater 3 vezes. A
 // velocidade aumenta com o tempo. No fim, o personagem ganha Diversão e um
 // bônus de Humor (maiores quanto mais moedas foram coletadas).
@@ -53,6 +63,15 @@ void Corrida_Tecla(int key);
 glm::mat4 Corrida_MatrizView();
 glm::vec3 Corrida_CorCeu();
 
+// Sombras na corrida (veja sombras.h): direção do sol do cenário e o ponto
+// em volta do qual o mapa de sombra é feito
+glm::vec3 Corrida_DirecaoLuz();
+
+// Céu do cenário atual (o mesmo domo de panoramas da casa, veja cena.h)
+struct ParametrosCeu;
+ParametrosCeu Corrida_ParametrosCeu();
+glm::vec3 Corrida_FocoSombra();
+
 // Desenha a estrada, os obstáculos, as moedas e o carro. Deve ser chamada
 // depois de glUseProgram() e de enviar view/projection.
 void Corrida_Desenhar();
@@ -65,8 +84,9 @@ void Corrida_DesenharHUD(GLFWwindow* window);
 //   giro_rodas: ângulo (radianos) das rodas girando
 //   volante:    ângulo das rodas dianteiras (curva)
 //   freio:      lanternas traseiras acesas
+//   seta:       pisca-pisca (-1 = lado -x do modelo, 1 = lado +x, 0 = desligado)
 // Usado na corrida e também para o carro estacionado na frente da casa.
-void Corrida_DesenharCarro(const glm::mat4& M, glm::vec3 cor, float giro_rodas, float volante, bool freio);
+void Corrida_DesenharCarro(const glm::mat4& M, glm::vec3 cor, float giro_rodas, float volante, bool freio, int seta = 0);
 
 // Cor do carro do personagem (vermelho), igual na casa e na corrida.
 static const glm::vec3 COR_CARRO_JOGADOR(0.80f, 0.10f, 0.08f);

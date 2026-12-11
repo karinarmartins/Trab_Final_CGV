@@ -7,6 +7,7 @@
 # ser compilados.
 set(SOURCES
   src/main.cpp
+  src/recursos.cpp
   src/cena.cpp
   src/camera.cpp
   src/collisions.cpp
@@ -16,10 +17,15 @@ set(SOURCES
   src/ui.cpp
   src/personagem.cpp
   src/corrida.cpp
+  src/corrida_desenho.cpp
   src/ambiente.cpp
   src/cenario.cpp
   src/loja.cpp
   src/missoes.cpp
+  src/sombras.cpp
+  src/salvamento.cpp
+  src/particulas.cpp
+  src/bloom.cpp
   src/esqueleto.cpp
   src/correcao.cpp
   src/textrendering.cpp

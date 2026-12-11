@@ -35,6 +35,10 @@ enum Acao
     ACAO_JOGAR_NA_LIXEIRA,  // (automática, depois de recolher) lixeira da casa
     ACAO_LEVAR_LIXO_FORA,   // lixeira da casa: tira o saco
     ACAO_JOGAR_FORA,        // (automática) lixeira da rua
+    ACAO_TOMAR_BANHO, // chuveiro
+    ACAO_COZINHAR,    // balcão da cozinha: demora, mas mata a fome de vez
+    ACAO_LER,         // sofá, cadeira: diversão aos poucos
+    ACAO_COCHILAR,    // sofá: recupera um pouco de energia
 };
 
 enum EstadoPersonagem
@@ -70,6 +74,11 @@ struct Personagem
 
 extern Personagem g_Personagem;
 
+// Passo rápido (tecla F): a personagem anda 1.75x mais rápido, com a
+// animação de caminhada acelerada junto, e gasta mais energia.
+extern bool g_PassoRapido;
+float Personagem_Velocidade(); // metros por segundo, conforme o passo
+
 void Personagem_Inicializar();
 
 // Define um ponto do chão para onde o personagem deve andar.
@@ -96,6 +105,11 @@ std::string Personagem_Atividade();
 
 // Atualiza posição, ação e animação (tudo baseado em delta t).
 void Personagem_Atualizar(float dt);
+
+// true durante o banho e no vaso sanitário (inclusive entrando e saindo):
+// a tela borra a personagem em volta de "centro" (como no The Sims, veja
+// bloom.h). "centro" = centro do corpo, onde ela está desenhada.
+bool Personagem_MomentoPrivado(glm::vec3& centro);
 
 // Caixa do personagem (para clicar nele com o mouse)
 AABB Personagem_AABB();

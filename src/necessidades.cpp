@@ -8,7 +8,14 @@
 #include <glm/glm.hpp>
 
 #include "necessidades.h"
+#include "loja.h"
+#include "missoes.h"
 #include "ui.h"
+
+#include <GLFW/glfw3.h>
+
+// Definida em textrendering.cpp
+void TextRendering_PrintString(GLFWwindow* window, const std::string& str, float x, float y, float scale);
 
 static float g_Valor[NUM_NECESSIDADES];
 static float g_Saude;
@@ -18,6 +25,18 @@ static float g_MinutosJogo;     // minutos desde o início do dia 1, 00:00
 static int   g_Velocidade = 1;
 static float g_TempoAlerta = 0.0f; // para o aviso piscar
 static float g_BonusHumor  = 0.0f; // soma ao humor; cai BONUS_QUEDA_POR_HORA
+
+// Ociosidade: minutos do jogo seguidos com a personagem parada sem fazer
+// nada. Depois de um tempo assim, as necessidades caem mais rápido.
+static float g_MinutosOcioso = 0.0f;
+static bool  g_AvisouOcioso  = false;
+
+// Fim de jogo
+static float g_TempoMorte    = 0.0f; // segundos reais desde a morte (a tela aparece depois da queda)
+static float g_MinutosVividos = 0.0f; // minutos do jogo entre o início e a morte
+static float g_RecordeMinutos = 0.0f; // maior sobrevivência desde que o programa abriu
+static bool  g_NovoRecorde    = false;
+static int   g_Partidas       = 0;    // mortes desde que o programa abriu
 
 static const float BONUS_QUEDA_POR_HORA = 0.05f; // bônus de 0.3 dura ~6 h do jogo
 
@@ -30,15 +49,27 @@ static const char* CAUSAS[NUM_NECESSIDADES] = {
     "fome", "exaustao", "problemas na bexiga", "falta de higiene", "desconforto", "tedio"
 };
 
-// Quanto cada necessidade cai por HORA do jogo (parado)
+// Quanto cada necessidade cai por HORA do jogo (parado). Em 1x, uma hora
+// do jogo dura um minuto real: a fome esvazia em ~11 minutos.
 static const float QUEDA_POR_HORA[NUM_NECESSIDADES] = {
-    0.060f, // fome:     ~16 h para esvaziar
-    0.045f, // energia:  ~22 h
-    0.100f, // bexiga:   ~10 h
-    0.040f, // higiene:  ~25 h
-    0.050f, // conforto: ~20 h
-    0.070f, // diversão: ~14 h
+    0.090f, // fome:     ~11 h para esvaziar
+    0.068f, // energia:  ~15 h
+    0.150f, // bexiga:   ~7 h
+    0.060f, // higiene:  ~17 h
+    0.075f, // conforto: ~13 h
+    0.105f, // diversão: ~10 h
 };
+
+// Personagem à toa: depois de OCIOSO_INICIO minutos parada, a queda vai
+// aumentando até OCIOSO_MAXIMO vezes o normal (em mais OCIOSO_RAMPA minutos).
+// Assim o jogador precisa ficar de olho nela, e não só esperar.
+static const float OCIOSO_INICIO = 60.0f;
+static const float OCIOSO_RAMPA  = 120.0f;
+static const float OCIOSO_MAXIMO = 2.0f;
+
+// Espera (segundos reais) antes da tela de fim de jogo, para a animação da
+// queda aparecer
+static const float ATRASO_FIM_DE_JOGO = 1.8f;
 
 // Saúde: quanto cai por hora para CADA necessidade zerada, e quanto se
 // recupera por hora quando nenhuma está zerada e o humor está razoável.
@@ -59,13 +90,28 @@ void Necessidades_Inicializar()
     g_CausaMorte = FOME;
     g_MinutosJogo = 8 * 60.0f; // começa às 08:00 do dia 1
     g_BonusHumor  = 0.0f;
+    g_MinutosOcioso = 0.0f;
+    g_AvisouOcioso  = false;
+    g_TempoMorte    = 0.0f;
+    g_MinutosVividos = 0.0f;
+    g_NovoRecorde    = false;
 }
 
-void Necessidades_Atualizar(float dt, bool andando)
+float Necessidades_Ritmo()
+{
+    float t = (g_MinutosOcioso - OCIOSO_INICIO) / OCIOSO_RAMPA;
+    t = std::max(0.0f, std::min(1.0f, t));
+    return 1.0f + (OCIOSO_MAXIMO - 1.0f) * t;
+}
+
+void Necessidades_Atualizar(float dt, float esforco, bool ocioso)
 {
     g_TempoAlerta += dt;
     if (g_Morto)
+    {
+        g_TempoMorte += dt;
         return; // o tempo para quando o personagem morre
+    }
 
     // 1 segundo real = 1 minuto do jogo (vezes a velocidade escolhida)
     float minutos = dt * g_Velocidade;
@@ -74,11 +120,25 @@ void Necessidades_Atualizar(float dt, bool andando)
 
     g_BonusHumor = std::max(0.0f, g_BonusHumor - BONUS_QUEDA_POR_HORA * horas);
 
+    if (ocioso)
+        g_MinutosOcioso += minutos;
+    else
+    {
+        g_MinutosOcioso = 0.0f;
+        g_AvisouOcioso  = false;
+    }
+    float ritmo = Necessidades_Ritmo();
+    if (ritmo > 1.0f && !g_AvisouOcioso)
+    {
+        UI_Aviso("A personagem esta parada a toa: as necessidades caem mais rapido", false);
+        g_AvisouOcioso = true;
+    }
+
     for (int i = 0; i < NUM_NECESSIDADES; ++i)
     {
-        float queda = QUEDA_POR_HORA[i];
-        if (andando && (i == ENERGIA || i == CONFORTO))
-            queda *= 2.0f; // andar cansa
+        float queda = QUEDA_POR_HORA[i] * ritmo;
+        if (i == ENERGIA || i == CONFORTO)
+            queda *= 1.0f + esforco; // andar cansa (e andar rápido, mais ainda)
         g_Valor[i] = std::max(0.0f, g_Valor[i] - queda * horas);
     }
 
@@ -100,7 +160,14 @@ void Necessidades_Atualizar(float dt, bool andando)
     g_Saude = std::max(0.0f, std::min(1.0f, g_Saude));
 
     if (g_Saude <= 0.0f)
+    {
         g_Morto = true;
+        g_TempoMorte = 0.0f;
+        g_MinutosVividos = g_MinutosJogo - 8 * 60.0f;
+        g_Partidas += 1;
+        g_NovoRecorde = (g_MinutosVividos > g_RecordeMinutos);
+        g_RecordeMinutos = std::max(g_RecordeMinutos, g_MinutosVividos);
+    }
 }
 
 float Necessidades_Valor(Necessidade n)
@@ -255,17 +322,10 @@ void Necessidades_Desenhar(GLFWwindow* window)
     for (int i = 0; i < NUM_NECESSIDADES; ++i)
         UI_Texto(window, NOMES[i], col_x[i / 3], y_linha[i % 3]);
 
-    // --- Mensagem de morte ---
+    // Morte: a tela de fim de jogo (Necessidades_DesenharFimDeJogo) mostra
+    // o resto; aqui só não aparece o alerta
     if (g_Morto)
-    {
-        std::vector<std::string> msg;
-        msg.push_back(std::string("Seu personagem morreu de ") + CAUSAS[g_CausaMorte] + ".");
-        msg.push_back("Ninguem cuidou das necessidades dele a tempo.");
-        msg.push_back("");
-        msg.push_back("Aperte N para recomecar");
-        CaixaDeTexto(window, msg, 0.52f, glm::vec3(0.92f, 0.86f, 0.86f), glm::vec3(0.45f, 0.10f, 0.10f));
         return;
-    }
 
     // --- Alerta: necessidade mais baixa abaixo do limite crítico (pisca) ---
     int pior = 0;
@@ -284,5 +344,86 @@ void Necessidades_Desenhar(GLFWwindow* window)
         else
             msg.push_back(std::string(NOMES[pior]) + " critica! Cuide do personagem.");
         CaixaDeTexto(window, msg, topo + 1.6f * lh, fundo, glm::vec3(0.55f, 0.15f, 0.12f));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tela de fim de jogo
+
+// "2 dias e 5 horas", "7 horas e 12 minutos"...
+static std::string Duracao(float minutos)
+{
+    int total = (int)minutos;
+    int dias = total / (24 * 60), horas = (total / 60) % 24, mins = total % 60;
+    char buf[64];
+    if (dias > 0)
+        snprintf(buf, sizeof(buf), "%d dia%s e %d hora%s", dias, dias == 1 ? "" : "s", horas, horas == 1 ? "" : "s");
+    else
+        snprintf(buf, sizeof(buf), "%d hora%s e %d minuto%s", horas, horas == 1 ? "" : "s", mins, mins == 1 ? "" : "s");
+    return buf;
+}
+
+bool Necessidades_TelaFimDeJogo()
+{
+    return g_Morto && g_TempoMorte >= ATRASO_FIM_DE_JOGO;
+}
+
+void Necessidades_DesenharFimDeJogo(GLFWwindow* window)
+{
+    if (!Necessidades_TelaFimDeJogo())
+        return;
+
+    float lh = UI_AlturaLinha(window);
+    float cw = UI_LarguraCaractere(window);
+
+    char buf[128];
+    std::vector<std::string> linhas;
+    linhas.push_back(std::string("A personagem morreu de ") + CAUSAS[g_CausaMorte] + ".");
+    linhas.push_back("Sobreviveu " + Duracao(g_MinutosVividos) + ".");
+    if (g_Partidas > 1) // na primeira partida não há com o que comparar
+    {
+        if (g_NovoRecorde)
+            linhas.push_back("Novo recorde desta sessao!");
+        else
+            linhas.push_back("Recorde desta sessao: " + Duracao(g_RecordeMinutos) + ".");
+    }
+    linhas.push_back("");
+    snprintf(buf, sizeof(buf), "Missoes concluidas: %d de %d", Missoes_Concluidas(), Missoes_Total());
+    linhas.push_back(buf);
+    snprintf(buf, sizeof(buf), "Moedas: %d    Valor da casa: %d", Loja_Moedas(), Loja_ValorCasa());
+    linhas.push_back(buf);
+    linhas.push_back("");
+    linhas.push_back("[N] recomecar do zero     [Esc] sair do jogo");
+
+    const std::string titulo = "FIM DE JOGO";
+    const float escala = 3.0f;
+    size_t maior = titulo.size() * 3;
+    for (const std::string& l : linhas)
+        maior = std::max(maior, l.size());
+    float meia     = 0.5f * cw * (maior + 6);
+    float y_titulo = 0.15f + 0.5f * lh * linhas.size() + 1.2f * lh * escala * 0.5f;
+    float topo     = y_titulo + 1.0f * lh * escala;
+    float baixo    = y_titulo - 1.2f * lh * escala * 0.5f - lh * (linhas.size() + 1.0f);
+
+    // Entra deslizando de cima (baseado em delta t) e a borda pulsa devagar
+    float t = g_TempoMorte - ATRASO_FIM_DE_JOGO;
+    float entrada = 1.0f - std::pow(1.0f - std::min(1.0f, t / 0.5f), 3.0f);
+    float desloc  = (1.0f - entrada) * 1.5f;
+    topo += desloc; baixo += desloc; y_titulo += desloc;
+    float pulso = 0.5f + 0.5f * std::sin(t * 2.5f);
+
+    UI_Comecar();
+    UI_Retangulo(-meia - 0.012f, baixo - 0.016f, meia + 0.012f, topo + 0.016f,
+                 glm::mix(glm::vec3(0.35f, 0.06f, 0.06f), glm::vec3(0.70f, 0.15f, 0.12f), pulso));
+    UI_Retangulo(-meia, baixo, meia, topo, glm::vec3(0.95f, 0.90f, 0.89f));
+    UI_Terminar();
+
+    float largura_titulo = cw * escala * titulo.size();
+    TextRendering_PrintString(window, titulo, -0.5f * largura_titulo, y_titulo - 0.3f * lh * escala, escala);
+    float y = y_titulo - 1.2f * lh * escala * 0.5f - lh;
+    for (const std::string& l : linhas)
+    {
+        UI_Texto(window, l, -0.5f * cw * l.size(), y);
+        y -= lh;
     }
 }

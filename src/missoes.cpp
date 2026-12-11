@@ -73,6 +73,16 @@ void Missoes_Inicializar()
     g_DiaVitoria     = 0;
 }
 
+int Missoes_Concluidas()
+{
+    return std::min(g_Atual, (int)NUM_MISSOES);
+}
+
+int Missoes_Total()
+{
+    return NUM_MISSOES;
+}
+
 static void Concluir()
 {
     const Missao& m = MISSOES[g_Atual];
