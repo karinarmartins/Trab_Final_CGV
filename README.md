@@ -175,12 +175,22 @@ jogo com a causa da morte, quanto tempo ela sobreviveu, o recorde da sessão, as
 concluídas e o valor da casa. N recomeça tudo do zero.
 
 **Cenários da corrida.** A corrida não é sempre igual. Se no relógio da casa for noite, ela
-acontece de noite, com a pista iluminada só pelos faróis (luzes pontuais à frente do carro) e
-pelos postes (luz em cone para baixo), e com as janelas das casas acesas. No fim da tarde ela é
+acontece de noite, com a pista iluminada só pelos faróis (dois holofotes, que iluminam apenas
+dentro de um cone apontado para a frente do carro) e pelos postes (luz em cone para baixo), e
+com as janelas das casas acesas. No fim da tarde ela é
 no entardecer, com o sol baixo de frente. De dia o clima é sorteado: sol, chuva (gotas caindo,
 relâmpagos e o carro escorregando nas curvas), neblina (visão de uns 30 m) ou hora do rush
 (carros lentos em duas faixas). Os cenários mais difíceis dão um bônus de 10% a 30% sobre as
-moedas.
+moedas. As sombras do shadow map também funcionam na corrida e seguem a luz de
+cada cenário: compridas no entardecer, suaves com o céu nublado da chuva e da neblina.
+
+**Trânsito que dirige como gente.** Os carros lentos da estrada não travam mais quando
+encontram algo na frente. Ao nascer, cada um reserva o trecho da faixa que vai percorrer até o
+jogador passar por ele, e as linhas de obstáculos geradas depois não usam esse trecho. Para o
+que não dá para prever (como os destroços que o próprio jogador espalha), eles reagem: atrás de
+outro carro mais lento, acompanham a velocidade dele mantendo distância; diante de algo parado,
+dão seta e trocam de faixa, mas só se a faixa do lado estiver livre e o jogador não vier
+vindo por ela. Se não der, freiam aos poucos, com as luzes de freio acesas, e esperam.
 
 **Empurrar entulho custa caro.** Antes, o carro empurrava qualquer quantidade de destroços sem
 perder velocidade. Agora cada objeto arrastado resiste com o próprio atrito (mu vezes massa

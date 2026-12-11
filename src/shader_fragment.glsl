@@ -91,6 +91,15 @@ uniform vec4 lamp_position[MAX_LAMPADAS]; // xyz = posição de cada lâmpada ac
 uniform int  lamp_count;                  // quantas posições acima são válidas
 uniform vec3 lamp_color;
 
+// Faróis do carro na corrida: holofotes (spotlights). Só iluminam dentro de
+// um cone em volta de "farol_dir", e a luz cai devagar com a distância (o
+// facho vai longe).
+#define MAX_FAROIS 2
+uniform int  farol_count;
+uniform vec4 farol_pos[MAX_FAROIS]; // xyz = posição, w = intensidade
+uniform vec4 farol_dir;             // para onde o carro aponta (normalizado, um pouco para baixo)
+uniform vec3 farol_color;
+
 // Cômodo de um ponto (mesma função Cena_Comodo de cena.cpp): 0 = fora da
 // casa, 1 = sala/cozinha, 2 = quarto, 3 = banheiro. As paredes bloqueiam a
 // luz das lâmpadas: cada lâmpada só ilumina os pontos do cômodo dela. As
@@ -438,7 +447,13 @@ void main()
         // Sombra de contato: disco escuro e semitransparente embaixo dos
         // objetos (esfera achatada). Mais escura no centro, some na borda.
         float r = length(position_model.xz);
-        color = vec4(0.0, 0.0, 0.0, 0.45 * (1.0 - smoothstep(0.35, 1.0, r)));
+        float alfa = 0.45 * (1.0 - smoothstep(0.35, 1.0, r));
+        // Some junto com o resto da cena na neblina (senão o disco preto
+        // fica "boiando" no chão onde os objetos já sumiram)
+        float dist = length(camera_position - p);
+        float nevoa = (fog.a > 0.0) ? 1.0 - exp(-(dist * fog.a) * (dist * fog.a))
+                                    : smoothstep(25.0, 70.0, dist);
+        color = vec4(0.0, 0.0, 0.0, alfa * (1.0 - nevoa));
         return;
     }
     else if (object_id == MAT_ASFALTO)
@@ -665,7 +680,7 @@ void main()
             // Postes da rua (intensidade > 1.5): a luz sai em um cone para
             // baixo, que forma um círculo de luz no chão em volta do poste
             if (lamp_position[i].w > 1.5)
-                att *= smoothstep(0.5, 0.82, -dl.y / d); // cos(60 graus) a cos(35 graus)
+                att *= smoothstep(0.5, 0.82, dl.y / d); // dl aponta para a lâmpada (acima): cos(60) a cos(35 graus)
             vec4  ll  = dl / d;
             float difuso_lamp = max(0.0, dot(n, ll));
             difuso_lamps += lamp_color * att * difuso_lamp;
@@ -674,6 +689,20 @@ void main()
                 vec4 hl = normalize(ll + v);
                 esp_lamps += lamp_color * att * pow(max(0.0, dot(n, hl)), q);
             }
+        }
+
+        // Faróis (holofotes): cone de ~25 graus, com a borda suave
+        for (int i = 0; i < farol_count; ++i)
+        {
+            vec4  dl = vec4(farol_pos[i].xyz, 1.0) - p;
+            float d  = length(dl);
+            vec4  ll = dl / d;
+            float cone = smoothstep(0.90, 0.975, dot(-ll, farol_dir)); // cos(25) a cos(13 graus)
+            float att  = farol_pos[i].w * cone / (1.0 + 0.012 * d * d);
+            float dif  = max(0.0, dot(n, ll));
+            difuso_lamps += farol_color * att * dif;
+            if (modelo == 1 && dif > 0.0)
+                esp_lamps += farol_color * att * pow(max(0.0, dot(n, normalize(ll + v))), q);
         }
 
         // Luz ambiente "hemisférica": superfícies viradas para cima recebem

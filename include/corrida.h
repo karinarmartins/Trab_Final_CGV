@@ -63,6 +63,11 @@ void Corrida_Tecla(int key);
 glm::mat4 Corrida_MatrizView();
 glm::vec3 Corrida_CorCeu();
 
+// Sombras na corrida (veja sombras.h): direção do sol do cenário e o ponto
+// em volta do qual o mapa de sombra é feito
+glm::vec3 Corrida_DirecaoLuz();
+glm::vec3 Corrida_FocoSombra();
+
 // Desenha a estrada, os obstáculos, as moedas e o carro. Deve ser chamada
 // depois de glUseProgram() e de enviar view/projection.
 void Corrida_Desenhar();
@@ -75,8 +80,9 @@ void Corrida_DesenharHUD(GLFWwindow* window);
 //   giro_rodas: ângulo (radianos) das rodas girando
 //   volante:    ângulo das rodas dianteiras (curva)
 //   freio:      lanternas traseiras acesas
+//   seta:       pisca-pisca (-1 = lado -x do modelo, 1 = lado +x, 0 = desligado)
 // Usado na corrida e também para o carro estacionado na frente da casa.
-void Corrida_DesenharCarro(const glm::mat4& M, glm::vec3 cor, float giro_rodas, float volante, bool freio);
+void Corrida_DesenharCarro(const glm::mat4& M, glm::vec3 cor, float giro_rodas, float volante, bool freio, int seta = 0);
 
 // Cor do carro do personagem (vermelho), igual na casa e na corrida.
 static const glm::vec3 COR_CARRO_JOGADOR(0.80f, 0.10f, 0.08f);

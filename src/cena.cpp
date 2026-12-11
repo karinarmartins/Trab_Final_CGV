@@ -132,6 +132,11 @@ void Cena_DefinirPassoSombra(bool passo)
     g_PassoSombra = passo;
 }
 
+bool Cena_PassoSombra()
+{
+    return g_PassoSombra;
+}
+
 void Cena_DesenharSombra(float x, float z, float rx, float rz)
 {
     // O disco é só um efeito na tela: não deve fazer sombra no mapa do sol
@@ -1355,6 +1360,7 @@ static void EnviarIluminacao()
     glm::vec3 ceu = Cena_CorCeu();
     glUniform3f(g_fog_color_uniform, ceu.r, ceu.g, ceu.b);
     glUniform1i(g_tv_on_uniform, 0); // cada TV envia o seu estado (DesenharMovel)
+    glUniform1i(g_farol_count_uniform, 0); // faróis só na corrida
 }
 
 glm::vec3 Cena_DirecaoLuz()
