@@ -53,6 +53,12 @@ uniform mat4 projection;
 #define MAT_CONCRETO       35
 #define MAT_ACO            36
 #define MAT_VIDRO          37
+#define MAT_PENUGEM        38
+#define MAT_REBOCO         39
+#define MAT_TABUAS         40
+#define MAT_CASCA          41
+#define MAT_FOLHAS         42
+#define MAT_ROCHA          43
 uniform int object_id;
 
 // Cor base de MAT_LATARIA e MAT_PINTURA (carros, cones, placas...), em
@@ -78,8 +84,8 @@ uniform vec4 bbox_max;
 uniform vec4 sun_direction; // sentido do ponto para o sol (luz direcional)
 uniform vec3 sun_color;
 uniform vec3 ambient_color;
-#define MAX_LAMPADAS 8       // mesmo valor de cena.h
-uniform vec4 lamp_position[MAX_LAMPADAS]; // posição de cada luminária acesa (luz pontual)
+#define MAX_LAMPADAS 16      // mesmo valor de cena.h
+uniform vec4 lamp_position[MAX_LAMPADAS]; // xyz = posição de cada lâmpada acesa (luz pontual), w = intensidade
 uniform int  lamp_count;                  // quantas posições acima são válidas
 uniform vec3 lamp_color;
 
@@ -136,6 +142,12 @@ uniform sampler2DArray TexturasCorrida;
 #define CAMADA_TELHA    5.0
 #define CAMADA_CONCRETO 6.0
 #define CAMADA_ACO      7.0
+#define CAMADA_PENUGEM  8.0
+#define CAMADA_REBOCO   9.0
+#define CAMADA_TABUAS   10.0
+#define CAMADA_CASCA    11.0
+#define CAMADA_FOLHAS   12.0
+#define CAMADA_ROCHA    13.0
 
 out vec4 color;
 
@@ -445,6 +457,39 @@ void main()
         Kd = CorTingida(CAMADA_ACO, 1.0);
         Ks = vec3(0.55); q = 40.0; modelo = 1;
     }
+    else if (object_id == MAT_PENUGEM)
+    {
+        // Pássaros: penugem macia, quase sem brilho
+        Kd = CorTingida(CAMADA_PENUGEM, 0.15);
+        Ks = vec3(0.05); q = 8.0; modelo = 1;
+    }
+    else if (object_id == MAT_REBOCO)
+    {
+        Kd = CorTingida(CAMADA_REBOCO, 2.0);
+        Ks = vec3(0.04); q = 8.0; modelo = 1;
+    }
+    else if (object_id == MAT_TABUAS)
+    {
+        Kd = CorTingida(CAMADA_TABUAS, 1.2);
+        Ks = vec3(0.06); q = 10.0; modelo = 1;
+    }
+    else if (object_id == MAT_CASCA)
+    {
+        Kd = CorTingida(CAMADA_CASCA, 0.8);
+        modelo = 0;
+    }
+    else if (object_id == MAT_FOLHAS)
+    {
+        // Folhagem: a luz "atravessa" as folhas (como em MAT_FOLHAGEM),
+        // então a parte de trás da copa não fica totalmente escura
+        Kd = CorTingida(CAMADA_FOLHAS, 0.9);
+        modelo = 0; dupla_face = true;
+    }
+    else if (object_id == MAT_ROCHA)
+    {
+        Kd = CorTingida(CAMADA_ROCHA, 0.9);
+        Ks = vec3(0.05); q = 8.0; modelo = 1;
+    }
     else if (object_id == MAT_VIDRO)
     {
         // Vidro liso: cor sólida, reflexo especular forte e concentrado, e
@@ -511,9 +556,13 @@ void main()
         {
             if (Comodo(lamp_position[i]) != comodo)
                 continue; // parede no meio: a luz não chega
-            vec4  dl  = lamp_position[i] - p;
+            vec4  dl  = vec4(lamp_position[i].xyz, 1.0) - p;
             float d   = length(dl);
-            float att = 1.0 / (1.0 + 0.7 * d * d);
+            float att = lamp_position[i].w / (1.0 + 0.7 * d * d); // w = intensidade
+            // Postes da rua (intensidade > 1.5): a luz sai em um cone para
+            // baixo, que forma um círculo de luz no chão em volta do poste
+            if (lamp_position[i].w > 1.5)
+                att *= smoothstep(0.5, 0.82, -dl.y / d); // cos(60 graus) a cos(35 graus)
             vec4  ll  = dl / d;
             float difuso_lamp = max(0.0, dot(n, ll));
             difuso_lamps += lamp_color * att * difuso_lamp;
@@ -542,6 +591,12 @@ void main()
         cor += emissao;
     }
 
+    // Destaque: mistura a cor com a cor do destaque. Nos objetos com cor
+    // própria (MAT_UI: faróis, lanternas, lâmpadas acesas, menus) é ela que
+    // define a cor; por isso a névoa vem DEPOIS, para luzes distantes
+    // também sumirem na névoa (e não ficarem "soltas" no céu).
+    cor = mix(cor, highlight.rgb, highlight.a);
+
     // Neblina da corrida: exponencial quadrática; quanto mais longe da
     // câmera, mais a cor se aproxima da cor do céu (esconde o fim da estrada)
     if (fog.a > 0.0)
@@ -550,16 +605,15 @@ void main()
         float f = 1.0 - exp(-(d * fog.a) * (d * fog.a));
         cor = mix(cor, fog.rgb, f);
     }
-    // Névoa da casa: a partir de ~25 m, a cor vai se misturando com a do céu
-    else if (object_id != MAT_UI)
+    // Névoa da casa: a partir de ~25 m, a cor vai se misturando com a do
+    // céu. (A interface 2D é desenhada com view = identidade: fica a menos de
+    // 1 m da "câmera" e não recebe névoa.)
+    else
     {
         float dist = length(camera_position - p);
         float nevoa = smoothstep(25.0, 70.0, dist);
         cor = mix(cor, pow(fog_color, vec3(2.2)), nevoa); // céu está em sRGB
     }
-
-    // Destaque: mistura a cor final com a cor do destaque
-    cor = mix(cor, highlight.rgb, highlight.a);
 
     color.rgb = cor;
     color.a = 1.0;

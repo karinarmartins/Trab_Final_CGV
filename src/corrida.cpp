@@ -27,6 +27,7 @@
 #include "loja.h"
 #include "missoes.h"
 #include "ui.h"
+#include "cenario.h" // casas, árvores 3D, cercas... da beira da estrada
 
 #include <GLFW/glfw3.h>
 
@@ -1180,32 +1181,38 @@ static void Poste(float x, float z)
     Caixa(M, MAT_PINTURA, glm::vec3(-0.15f, 5.25f, 1.3f), glm::vec3(0.15f, 5.40f, 1.8f));
 }
 
-static void Casinha(float x, float z, float h_cor)
+// Casa da beira da estrada: estilo sorteado pelo índice do bloco (sempre o
+// mesmo para o mesmo bloco), de frente para a pista
+static void CasaBeiraEstrada(float x, float z, int k, int sal, bool detalhes)
 {
-    glm::mat4 M = Matrix_Translate(x, 0.0f, z);
-    Caixa(M, MAT_PAREDE_TIJOLO, glm::vec3(-3.5f, 0.0f, -3.0f), glm::vec3(3.5f, 3.2f, 3.0f));
-
-    // Telhado de duas águas: duas placas inclinadas (rotação em torno de z)
-    Cor(glm::mix(glm::vec3(0.55f, 0.18f, 0.12f), glm::vec3(0.30f, 0.30f, 0.35f), h_cor));
-    for (int lado = -1; lado <= 1; lado += 2)
-    {
-        glm::mat4 T = M * Matrix_Translate(lado * 1.9f, 3.2f + 1.05f, 0.0f) * Matrix_Rotate_Z(-lado * 0.55f);
-        Caixa(T, MAT_TELHA, glm::vec3(-2.25f, -0.08f, -3.3f), glm::vec3(2.25f, 0.08f, 3.3f));
-    }
-    // Empena (fecha os triângulos do telhado de forma simples)
-    Caixa(M, MAT_PAREDE_TIJOLO, glm::vec3(-2.0f, 3.2f, -2.9f), glm::vec3(2.0f, 4.3f, 2.9f));
-
-    // Porta e janelas na face voltada para a estrada
-    float fx = (x > 0.0f) ? -3.52f : 3.52f;
-    Cor(glm::vec3(0.45f, 0.28f, 0.15f));
-    Caixa(M, MAT_MADEIRA_PINTADA, glm::vec3(fx - 0.02f, 0.0f, -0.5f), glm::vec3(fx + 0.02f, 2.1f, 0.5f));
-    Cor(glm::vec3(0.45f, 0.58f, 0.72f));
-    Caixa(M, MAT_VIDRO, glm::vec3(fx - 0.02f, 1.2f, -2.4f), glm::vec3(fx + 0.02f, 2.2f, -1.3f));
-    Caixa(M, MAT_VIDRO, glm::vec3(fx - 0.02f, 1.2f,  1.3f), glm::vec3(fx + 0.02f, 2.2f,  2.4f));
+    static const glm::vec3 paredes[] = {
+        glm::vec3(0.93f, 0.85f, 0.60f), glm::vec3(0.72f, 0.83f, 0.66f), glm::vec3(0.92f, 0.92f, 0.88f),
+        glm::vec3(0.93f, 0.74f, 0.70f), glm::vec3(0.62f, 0.72f, 0.84f), glm::vec3(0.88f, 0.80f, 0.70f),
+    };
+    static const glm::vec3 telhados[] = {
+        glm::vec3(0.62f, 0.26f, 0.18f), glm::vec3(0.32f, 0.32f, 0.35f), glm::vec3(0.45f, 0.30f, 0.22f),
+        glm::vec3(0.26f, 0.33f, 0.46f),
+    };
+    EstiloCasa e;
+    e.largura      = 8.0f + 3.0f * Hash(k, sal + 1);
+    e.profundidade = 7.0f + 1.5f * Hash(k, sal + 2);
+    e.andares      = (Hash(k, sal + 3) < 0.4f) ? 2 : 1;
+    float p = Hash(k, sal + 4);
+    e.parede       = (p < 0.25f) ? PAREDE_TIJOLO : (p < 0.5f) ? PAREDE_TABUAS : PAREDE_REBOCO;
+    e.cor_parede   = paredes[std::min(5, (int)(Hash(k, sal + 5) * 6.0f))];
+    e.cor_telhado  = telhados[std::min(3, (int)(Hash(k, sal + 6) * 4.0f))];
+    e.cor_porta    = glm::vec3(0.30f + 0.5f * Hash(k, sal + 7), 0.18f, 0.12f);
+    e.garagem      = Hash(k, sal + 8) < 0.4f;
+    e.chamine      = Hash(k, sal + 9) < 0.5f;
+    // A frente da casa (+z no modelo) fica virada para a pista (eixo x)
+    float rot = (x > 0.0f) ? -PI / 2.0f : PI / 2.0f;
+    Cenario_Casa(Matrix_Translate(x, 0.0f, z) * Matrix_Rotate_Y(rot), e, detalhes);
 }
 
 static void DesenharEstrada()
 {
+    g_CenarioNoite = false; // a corrida é sempre à tarde
+
     glm::mat4 I = Matrix_Identity();
     int k0 = (int)std::floor((g_PosCarro.z - VISTA_FRENTE) / TAM_BLOCO);
     int k1 = (int)std::floor((g_PosCarro.z + 30.0f) / TAM_BLOCO);
@@ -1226,19 +1233,61 @@ static void DesenharEstrada()
         // As faixas (bordas e divisórias tracejadas) já vêm desenhadas na
         // textura da pista (MAT_PISTA no fragment shader).
 
-        // Cenário sorteado pelo índice do bloco (sempre o mesmo para o mesmo k)
+        // Cenário sorteado pelo índice do bloco (sempre o mesmo para o mesmo
+        // k): postes, árvores (planas e 3D), arbustos, pedras, cercas,
+        // outdoors e casas (veja cenario.h)
         Poste((k & 1) ? MEIA_PISTA + 1.2f : -MEIA_PISTA - 1.2f, z0 + 12.0f);
+
+        // Nível de detalhe pela distância: a neblina já esconde metade da cor
+        // a ~100 m, então os objetos pequenos de longe não são desenhados
+        float distancia = g_PosCarro.z - z1;
+        bool perto   = distancia < 90.0f;
+        bool medio   = distancia < 110.0f;
+        bool visivel = distancia < 150.0f;
+
         for (int s = -1; s <= 1; s += 2)
         {
+            int base = (s + 1) * 50; // "sal" diferente para cada lado da pista
+            bool tem_casa = Hash(k, base + 40) < 0.45f;
+            float limite_arvores = tem_casa ? 12.0f : 22.0f; // árvores não entram na casa
+
             for (int j = 0; j < 2; ++j)
             {
-                int sal = (s + 1) * 10 + j;
-                float x = s * (MEIA_PISTA + 5.0f + 16.0f * Hash(k, sal));
+                int sal = base + j;
+                float x = s * (MEIA_PISTA + 5.0f + (limite_arvores - 4.0f) * Hash(k, sal));
                 float z = z0 + TAM_BLOCO * Hash(k, sal + 5);
                 Arvore(x, z, 5.0f + 4.0f * Hash(k, sal + 7));
             }
-            if (Hash(k, s + 40) < 0.35f)
-                Casinha(s * (MEIA_PISTA + 27.0f + 8.0f * Hash(k, s + 50)), z0 + 12.0f, Hash(k, s + 60));
+            for (int j = 0; j < 2 && visivel; ++j) // árvores 3D: uma de copa redonda e um pinheiro
+            {
+                int sal = base + 10 + j;
+                float x = s * (MEIA_PISTA + 6.0f + (limite_arvores - 5.0f) * Hash(k, sal));
+                float z = z0 + TAM_BLOCO * Hash(k, sal + 5);
+                Cenario_Arvore(Matrix_Translate(x, 0.0f, z), 5.5f + 3.5f * Hash(k, sal + 7), j, Hash(k, sal + 9));
+            }
+            for (int j = 0; j < 2 && perto; ++j) // arbustos perto do meio-fio
+            {
+                int sal = base + 20 + j;
+                float x = s * (MEIA_PISTA + 2.0f + 1.0f * Hash(k, sal));
+                float z = z0 + TAM_BLOCO * Hash(k, sal + 5);
+                Cenario_Arbusto(Matrix_Translate(x, 0.0f, z), 0.8f + 0.5f * Hash(k, sal + 7), Hash(k, sal + 9));
+            }
+            if (perto && Hash(k, base + 30) < 0.5f)
+                Cenario_Pedra(Matrix_Translate(s * (MEIA_PISTA + 3.0f + 3.0f * Hash(k, base + 31)), 0.0f,
+                                               z0 + TAM_BLOCO * Hash(k, base + 32)),
+                              0.4f + 0.5f * Hash(k, base + 33), Hash(k, base + 34));
+            if (Hash(k, base + 35) < 0.35f) // cerca branca ao longo da pista
+                Cenario_Cerca(Matrix_Translate(s * (MEIA_PISTA + 4.2f), 0.0f, z0 + 2.0f) * Matrix_Rotate_Y(-PI / 2.0f), 20.0f, perto);
+            if (Hash(k, base + 36) < 0.15f) // outdoor de frente para quem vem pela pista
+            {
+                static const glm::vec3 fundos[] = { glm::vec3(0.15f, 0.35f, 0.75f), glm::vec3(0.85f, 0.20f, 0.15f),
+                                                    glm::vec3(0.15f, 0.55f, 0.30f), glm::vec3(0.95f, 0.75f, 0.10f) };
+                int c = std::min(3, (int)(Hash(k, base + 37) * 4.0f));
+                Cenario_Outdoor(Matrix_Translate(s * (MEIA_PISTA + 8.0f), 0.0f, z0 + 6.0f) * Matrix_Rotate_Y(-s * 0.35f),
+                                fundos[c], fundos[(c + 2) % 4]);
+            }
+            if (tem_casa)
+                CasaBeiraEstrada(s * (MEIA_PISTA + 20.0f + 6.0f * Hash(k, base + 50)), z0 + 12.0f, k, base + 60, medio);
         }
     }
 }

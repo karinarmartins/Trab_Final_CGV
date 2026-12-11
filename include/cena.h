@@ -89,6 +89,14 @@ enum Material
     MAT_CONCRETO       = 35, // meio-fio
     MAT_ACO            = 36, // postes, pés das barreiras
     MAT_VIDRO          = 37, // vidros (cor em base_color, sem textura, bem brilhante)
+    MAT_PENUGEM        = 38, // pássaros (textura de penugem tingida por base_color)
+    // Cenário (casas vizinhas, árvores, cercas...; veja cenario.h). Também
+    // são camadas do texture array, tingidas por base_color.
+    MAT_REBOCO         = 39, // paredes rebocadas e pintadas
+    MAT_TABUAS         = 40, // madeira em tábuas (cercas, revestimento, bancos)
+    MAT_CASCA          = 41, // tronco das árvores
+    MAT_FOLHAS         = 42, // copas, arbustos e cercas vivas
+    MAT_ROCHA          = 43, // pedras
 };
 
 // Enfeites (estátua, vaso de planta) ficam em cima de outros móveis e não
@@ -111,12 +119,27 @@ extern bool g_ParedesRecortadas;
 // Cada luminária e cada TV tem o seu estado (Movel::desligado, tv_ligada),
 // alterado pelas ações do personagem.
 
-// Máximo de luminárias acesas iluminando a cena ao mesmo tempo. DEVE ter o
-// mesmo valor do #define em shader_vertex.glsl e shader_fragment.glsl.
-#define MAX_LAMPADAS 8
+// Máximo de lâmpadas acesas iluminando a cena ao mesmo tempo (luminárias da
+// casa + postes da rua). DEVE ter o mesmo valor do #define em
+// shader_vertex.glsl e shader_fragment.glsl.
+#define MAX_LAMPADAS 16
 
 // Informa a posição da câmera do quadro atual (usada no recorte das paredes).
 void Cena_DefinirPosicaoCamera(glm::vec3 posicao);
+
+// Informa a matriz projeção * view do quadro atual. Usada no frustum
+// culling: objetos da vizinhança fora do campo de visão não são desenhados.
+void Cena_DefinirMatrizVisao(const glm::mat4& projecao_view);
+
+// Ponto do chão para onde a câmera está olhando (centro da tela). Objetos da
+// vizinhança entre a câmera e esse ponto (casas vizinhas, árvores, cercas
+// vivas) não são desenhados, para não taparem a vista (como as paredes
+// recortadas da casa).
+void Cena_DefinirFocoCamera(glm::vec3 foco);
+
+// true se alguma parte da caixa pode aparecer na tela (teste da caixa
+// contra o frustum da câmera, com a matriz de Cena_DefinirMatrizVisao)
+bool Cena_CaixaVisivel(const AABB& caixa);
 
 // Monta a casa, o jardim e a disposição inicial dos móveis.
 void Cena_Inicializar();
@@ -132,9 +155,15 @@ void Cena_Desenhar();
 // Cor do céu na hora atual do jogo (usada no glClearColor).
 glm::vec3 Cena_CorCeu();
 
-// Posição (no mundo) da lâmpada de cada luminária ACESA (no máximo
-// MAX_LAMPADAS), usadas como fontes de luz pontuais.
-std::vector<glm::vec3> Cena_LuzesLampadas();
+// Lâmpadas acesas (no máximo MAX_LAMPADAS), usadas como fontes de luz
+// pontuais: luminárias da casa e postes da rua. xyz = posição no mundo,
+// w = intensidade (1 = luminária). Os postes são mais fortes, pois ficam no
+// alto, e o shader trata intensidade > 1.5 como luz em cone para baixo.
+std::vector<glm::vec4> Cena_LuzesLampadas();
+
+// Sol (para o céu, veja DesenharCeu em main.cpp): elevação de -1 (meia-noite)
+// a 1 (meio-dia) e azimute (radianos, atan2(z, x) da direção do sol).
+void Cena_InfoSol(float& elevacao, float& azimute);
 
 // Cômodo de um ponto: 0 = fora da casa, 1 = sala/cozinha, 2 = quarto,
 // 3 = banheiro. A luz de uma lâmpada só ilumina o cômodo dela (as paredes

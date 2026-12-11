@@ -19,6 +19,7 @@
 #include "matrices.h"
 #include "necessidades.h" // relógio do jogo (ciclo do dia)
 #include "corrida.h"      // modelo do carro
+#include "cenario.h"      // casas vizinhas, árvores 3D, cercas...
 
 std::vector<Movel> g_Moveis;
 int  g_MovelDestacado = -1;
@@ -43,6 +44,18 @@ struct Planta
     float     raio_colisao; // tronco/base, para o personagem não atravessar
 };
 static std::vector<Planta> g_Plantas;
+
+// Postes de iluminação na calçada: acendem ao anoitecer (cada um com um
+// pequeno atraso) e iluminam a rua e o jardim (luzes pontuais)
+struct Poste
+{
+    glm::vec3 base;
+    float     atraso; // em unidades de elevação do sol (0 a 0.04)
+};
+static std::vector<Poste> g_Postes;
+static const float ALTURA_POSTE  = 5.5f;
+static const float BRACO_POSTE   = 1.6f; // o braço aponta para a rua (+z)
+static const float FORCA_POSTE   = 14.0f; // intensidade da luz (luminária = 1)
 
 // Portas: giram em torno da dobradiça e abrem sozinhas quando o personagem
 // se aproxima (animação baseada em delta t).
@@ -153,16 +166,18 @@ static void ConstruirCasa()
     const float H = ALTURA_PAREDE;
 
     // Gramado em volta da casa (levemente abaixo do piso para evitar z-fighting)
-    Caixa(MAT_GRAMA, glm::vec3(-30.0f, -0.10f, -30.0f), glm::vec3(30.0f, -0.01f, 30.0f));
+    // (vai até 120 m: a névoa cobre tudo a partir de 70 m, então a borda do
+    // chão nunca aparece)
+    Caixa(MAT_GRAMA, glm::vec3(-120.0f, -0.10f, -120.0f), glm::vec3(120.0f, -0.01f, 120.0f));
 
     // Calçada de pedra: caminho da porta de entrada até a rua e passeio da rua
     Caixa(MAT_PEDRA, glm::vec3(-3.3f,  -0.06f, 4.2f),  glm::vec3(-1.7f, -0.005f, 10.0f));
-    Caixa(MAT_PEDRA, glm::vec3(-30.0f, -0.06f, 10.0f), glm::vec3(30.0f, -0.005f, 11.6f));
+    Caixa(MAT_PEDRA, glm::vec3(-120.0f, -0.06f, 10.0f), glm::vec3(120.0f, -0.005f, 11.6f));
 
     // Rua de asfalto depois da calçada, com a faixa central tracejada. O
     // carro do personagem fica estacionado nela (evento bônus).
-    Caixa(MAT_ASFALTO, glm::vec3(-30.0f, -0.06f, 11.6f), glm::vec3(30.0f, -0.007f, 17.6f));
-    for (float x = -29.0f; x < 29.0f; x += 4.0f)
+    Caixa(MAT_ASFALTO, glm::vec3(-120.0f, -0.06f, 11.6f), glm::vec3(120.0f, -0.007f, 17.6f));
+    for (float x = -119.0f; x < 119.0f; x += 4.0f)
         Caixa(MAT_FAIXA, glm::vec3(x, -0.03f, 14.52f), glm::vec3(x + 2.0f, -0.002f, 14.68f));
 
     // Pisos
@@ -207,6 +222,13 @@ static void ConstruirJardim()
 {
     g_Plantas.clear();
 
+    // Postes na calçada da rua (longe do caminho da porta e do carro)
+    g_Postes.clear();
+    const float postes_x[]      = { -18.0f, -10.0f, 2.0f, 10.0f, 18.0f };
+    const float postes_atraso[] = { 0.012f, 0.0f, 0.03f, 0.008f, 0.022f };
+    for (int i = 0; i < 5; ++i)
+        g_Postes.push_back({ glm::vec3(postes_x[i], 0.0f, 10.35f), postes_atraso[i] });
+
     // Arbustos na frente da casa, dos dois lados do caminho
     const float arbustos_x[] = { -5.6f, -4.6f, -0.9f, 0.4f, 1.7f, 3.0f, 4.3f, 5.6f };
     for (float x : arbustos_x)
@@ -233,6 +255,73 @@ static const float ALTURA_RECORTE = 0.3f;
 void Cena_DefinirPosicaoCamera(glm::vec3 posicao)
 {
     g_PosicaoCamera = posicao;
+}
+
+static glm::mat4 g_MatrizVisao(1.0f);
+static bool      g_TemMatrizVisao = false;
+static glm::vec3 g_FocoCamera(0.0f);
+static bool      g_TemFoco = false;
+
+void Cena_DefinirFocoCamera(glm::vec3 foco)
+{
+    g_FocoCamera = foco;
+    g_TemFoco = true;
+}
+
+// true se a caixa está entre a câmera e o ponto que ela olha (ou se a
+// câmera está dentro dela): o objeto taparia a vista
+static bool TapaAVista(const AABB& c)
+{
+    if (!g_TemFoco)
+        return false;
+    glm::vec3 d = g_FocoCamera - g_PosicaoCamera;
+    float dist = glm::length(d);
+    if (dist < 1e-3f)
+        return false;
+    AABB folga = { c.min - glm::vec3(0.3f), c.max + glm::vec3(0.3f) };
+    const glm::vec3& p = g_PosicaoCamera;
+    if (p.x > folga.min.x && p.x < folga.max.x && p.y > folga.min.y && p.y < folga.max.y &&
+        p.z > folga.min.z && p.z < folga.max.z)
+        return true; // câmera dentro do objeto
+    Raio r = { p, d / dist };
+    float t;
+    // Só conta se o objeto está antes do foco (com 2 m de folga, para não
+    // sumir com o que está bem no ponto que o jogador olha)
+    return Intersecao_Raio_AABB(r, folga, t) && t < dist - 2.0f;
+}
+
+void Cena_DefinirMatrizVisao(const glm::mat4& projecao_view)
+{
+    g_MatrizVisao = projecao_view;
+    g_TemMatrizVisao = true;
+}
+
+// Frustum culling: os 8 cantos da caixa vão para o espaço de recorte (clip
+// space). Um ponto está dentro do frustum se -w <= x, y, z <= w. Se TODOS
+// os cantos estão do lado de fora de um mesmo plano (ex: todos com x < -w,
+// à esquerda da tela), a caixa inteira está fora e não precisa ser
+// desenhada. (É um teste conservador: na dúvida, desenha.)
+bool Cena_CaixaVisivel(const AABB& c)
+{
+    if (!g_TemMatrizVisao)
+        return true;
+    int fora[6] = { 0, 0, 0, 0, 0, 0 };
+    for (int i = 0; i < 8; ++i)
+    {
+        glm::vec4 p = g_MatrizVisao * glm::vec4((i & 1) ? c.max.x : c.min.x,
+                                                (i & 2) ? c.max.y : c.min.y,
+                                                (i & 4) ? c.max.z : c.min.z, 1.0f);
+        if (p.x < -p.w) ++fora[0];
+        if (p.x >  p.w) ++fora[1];
+        if (p.y < -p.w) ++fora[2];
+        if (p.y >  p.w) ++fora[3];
+        if (p.z < -p.w) ++fora[4];
+        if (p.z >  p.w) ++fora[5];
+    }
+    for (int k = 0; k < 6; ++k)
+        if (fora[k] == 8)
+            return false;
+    return true;
 }
 
 // true se uma parede no plano (eixo = coordenada) está "na frente" da casa,
@@ -270,7 +359,7 @@ static void DesenharCasa()
 {
     AABB caixa;
     for (const PecaCasa& p : g_PecasCasa)
-        if (CaixaVisivel(p, caixa))
+        if (CaixaVisivel(p, caixa) && Cena_CaixaVisivel(caixa)) // recorte das paredes e frustum culling
             Cena_DesenharCaixa(Matrix_Identity(), p.material, caixa.min, caixa.max);
 }
 
@@ -299,10 +388,19 @@ static void DesenharPortas()
     }
 }
 
+// Caixa (no mundo) de uma árvore de folhagem plana, para o frustum culling
+static AABB CaixaPlanta(const Planta& p)
+{
+    float r = 0.5f * p.altura;
+    return { p.posicao - glm::vec3(r, 0.2f * p.altura, r), p.posicao + glm::vec3(r, 0.85f * p.altura, r) };
+}
+
 static void DesenharPlantas()
 {
     for (const Planta& p : g_Plantas)
     {
+        if (!Cena_CaixaVisivel(CaixaPlanta(p)))
+            continue; // fora do campo de visão
         // Dois planos cruzados com a textura de folhagem. O fundo azul da
         // imagem é descartado no fragment shader. A árvore ocupa só a parte
         // central da imagem; a base dela fica a ~18% da altura do plano.
@@ -630,11 +728,277 @@ int Cena_Comodo(glm::vec3 p)
 }
 
 // ---------------------------------------------------------------------------
+// Vizinhança: casas vizinhas, árvores 3D, cercas vivas, cercas, pedras e
+// objetos de rua (veja cenario.h). Cada objeto tem uma caixa de colisão,
+// para o personagem não atravessá-lo.
+
+enum TipoAdereco
+{
+    AD_CASA, AD_ARVORE, AD_PINHEIRO, AD_ARBUSTO, AD_SEBE, AD_CERCA, AD_PEDRA,
+    AD_CORREIO, AD_BANCO, AD_HIDRANTE, AD_LIXEIRA, AD_CANTEIRO
+};
+
+struct Adereco
+{
+    TipoAdereco tipo;
+    glm::vec3   posicao;
+    float       rotacao;  // em torno de y
+    float       a, b;     // tamanhos (altura da árvore, comprimento da cerca...)
+    float       semente;  // variação de forma e cor
+    glm::vec3   cor;      // caixa de correio
+    EstiloCasa  estilo;   // casas
+    AABB        caixa;    // colisão (no mundo)
+    AABB        desenho;  // tudo o que é desenhado (copa, chaminé, sombra...), para o frustum culling
+};
+static std::vector<Adereco> g_Aderecos;
+
+// Caixa (no mundo) de uma caixa local [lmin, lmax] girada em torno de y e
+// transladada para "pos"
+static AABB CaixaGirada(glm::vec3 pos, float rot, glm::vec3 lmin, glm::vec3 lmax)
+{
+    glm::mat4 M = Matrix_Translate(pos.x, pos.y, pos.z) * Matrix_Rotate_Y(rot);
+    AABB r = { glm::vec3(1e30f), glm::vec3(-1e30f) };
+    for (int i = 0; i < 4; ++i)
+    {
+        glm::vec4 c((i & 1) ? lmax.x : lmin.x, 0.0f, (i & 2) ? lmax.z : lmin.z, 1.0f);
+        glm::vec3 w = glm::vec3(M * c);
+        r.min = glm::min(r.min, w);
+        r.max = glm::max(r.max, w);
+    }
+    r.min.y = pos.y + lmin.y;
+    r.max.y = pos.y + lmax.y;
+    return r;
+}
+
+static void Adicionar(TipoAdereco tipo, float x, float z, float rot, float a = 1.0f, float b = 1.0f,
+                      float semente = 0.0f, glm::vec3 cor = glm::vec3(1.0f))
+{
+    Adereco ad;
+    ad.tipo = tipo; ad.posicao = glm::vec3(x, 0.0f, z); ad.rotacao = rot;
+    ad.a = a; ad.b = b; ad.semente = semente; ad.cor = cor;
+    ad.estilo = EstiloCasa();
+    glm::vec3 lmin(-0.3f, 0.0f, -0.3f), lmax(0.3f, 1.0f, 0.3f);
+    switch (tipo)
+    {
+        case AD_ARVORE:   lmin = glm::vec3(-0.25f, 0.0f, -0.25f); lmax = glm::vec3(0.25f, a, 0.25f); break; // tronco
+        case AD_PINHEIRO: lmin = glm::vec3(-0.25f, 0.0f, -0.25f); lmax = glm::vec3(0.25f, a, 0.25f); break;
+        case AD_ARBUSTO:  lmin = glm::vec3(-0.6f * a, 0.0f, -0.6f * a); lmax = glm::vec3(0.6f * a, a, 0.6f * a); break;
+        case AD_SEBE:     lmin = glm::vec3(0.0f, 0.0f, -0.45f); lmax = glm::vec3(a, b, 0.45f); break;
+        case AD_CERCA:    lmin = glm::vec3(0.0f, 0.0f, -0.1f);  lmax = glm::vec3(a, 1.15f, 0.15f); break;
+        case AD_PEDRA:    lmin = glm::vec3(-a, 0.0f, -a);       lmax = glm::vec3(1.2f * a, 0.6f * a, a); break;
+        case AD_CORREIO:  lmin = glm::vec3(-0.15f, 0.0f, -0.28f); lmax = glm::vec3(0.15f, 1.4f, 0.28f); break;
+        case AD_BANCO:    lmin = glm::vec3(-0.9f, 0.0f, -0.3f);  lmax = glm::vec3(0.9f, 1.0f, 0.25f); break;
+        case AD_HIDRANTE: lmin = glm::vec3(-0.22f, 0.0f, -0.2f); lmax = glm::vec3(0.22f, 0.75f, 0.2f); break;
+        case AD_LIXEIRA:  lmin = glm::vec3(-0.31f, 0.0f, -0.31f); lmax = glm::vec3(0.31f, 1.0f, 0.31f); break;
+        case AD_CANTEIRO: lmin = glm::vec3(-a / 2, 0.0f, -b / 2); lmax = glm::vec3(a / 2, 0.35f, b / 2); break;
+        default: break;
+    }
+    ad.caixa = CaixaGirada(ad.posicao, rot, lmin, lmax);
+
+    // Caixa de desenho: maior que a de colisão onde o desenho passa dela
+    // (a colisão da árvore é só o tronco; a copa, os arbustos, o topo da
+    // cerca viva e as sombras de contato vão além)
+    glm::vec3 dmin = lmin, dmax = lmax;
+    switch (tipo)
+    {
+        case AD_ARVORE:   dmin = glm::vec3(-0.4f * a, 0.0f, -0.4f * a); dmax = glm::vec3(0.4f * a, a, 0.4f * a); break;
+        case AD_PINHEIRO: dmin = glm::vec3(-0.3f * a, 0.0f, -0.3f * a); dmax = glm::vec3(0.3f * a, a, 0.3f * a); break;
+        case AD_ARBUSTO:  dmin = glm::vec3(-0.9f * a, 0.0f, -0.9f * a); dmax = glm::vec3(0.9f * a, a, 0.9f * a); break;
+        case AD_SEBE:     dmin.x -= 0.2f; dmax.x += 0.2f; dmax.y = b + 0.25f; break;
+        case AD_PEDRA:    dmin = glm::vec3(-1.3f * a, 0.0f, -1.3f * a); dmax = glm::vec3(1.3f * a, 0.6f * a, 1.3f * a); break;
+        case AD_BANCO:    dmin = glm::vec3(-0.95f, 0.0f, -0.4f); dmax = glm::vec3(0.95f, 1.0f, 0.4f); break;
+        default: break;
+    }
+    ad.desenho = CaixaGirada(ad.posicao, rot, dmin, dmax);
+    g_Aderecos.push_back(ad);
+}
+
+static void AdicionarCasa(float x, float z, float rot, const EstiloCasa& e)
+{
+    Adereco ad;
+    ad.tipo = AD_CASA; ad.posicao = glm::vec3(x, 0.0f, z); ad.rotacao = rot;
+    ad.a = ad.b = ad.semente = 0.0f; ad.cor = glm::vec3(1.0f);
+    ad.estilo = e;
+    glm::vec3 t = Cenario_TamanhoCasa(e);
+    ad.caixa = CaixaGirada(ad.posicao, rot, glm::vec3(-t.x, 0.0f, -t.z), glm::vec3(t.x, t.y, t.z));
+    // Desenho: + chaminé (acima da cumeeira) e entrada da garagem (na frente)
+    ad.desenho = CaixaGirada(ad.posicao, rot, glm::vec3(-t.x, 0.0f, -t.z), glm::vec3(t.x, t.y + 1.0f, t.z + 3.2f));
+    g_Aderecos.push_back(ad);
+}
+
+static EstiloCasa Estilo(float largura, float profundidade, int andares, ParedeCasa parede,
+                         glm::vec3 cor_parede, glm::vec3 cor_telhado, glm::vec3 cor_porta,
+                         bool garagem, bool chamine)
+{
+    EstiloCasa e;
+    e.largura = largura; e.profundidade = profundidade; e.andares = andares; e.parede = parede;
+    e.cor_parede = cor_parede; e.cor_telhado = cor_telhado; e.cor_porta = cor_porta;
+    e.garagem = garagem; e.chamine = chamine;
+    return e;
+}
+
+// Caminho de pedra (peça fixa do chão, sem colisão) de (x, z0) até (x, z1)
+static void Caminho(float x, float z0, float z1)
+{
+    Caixa(MAT_PEDRA, glm::vec3(x - 0.7f, -0.06f, std::min(z0, z1)), glm::vec3(x + 0.7f, -0.004f, std::max(z0, z1)));
+}
+
+static void ConstruirVizinhanca()
+{
+    g_Aderecos.clear();
+
+    const glm::vec3 vermelho_telha(0.62f, 0.26f, 0.18f), cinza_telha(0.32f, 0.32f, 0.35f),
+                    marrom_telha(0.45f, 0.30f, 0.22f), azul_telha(0.26f, 0.33f, 0.46f);
+
+    // Calçada do outro lado da rua
+    Caixa(MAT_PEDRA, glm::vec3(-120.0f, -0.06f, 17.6f), glm::vec3(120.0f, -0.005f, 19.2f));
+
+    // Casas do outro lado da rua, de frente para ela (-z). A porta fica em
+    // x_porta no sistema da casa; girada 180 graus, vai para x - x_porta.
+    struct { float x; EstiloCasa e; glm::vec3 cor_correio; } frente[] = {
+        { -21.0f, Estilo(9.0f, 7.0f, 1, PAREDE_REBOCO, glm::vec3(0.93f, 0.85f, 0.60f), vermelho_telha,
+                         glm::vec3(0.20f, 0.45f, 0.30f), true,  false), glm::vec3(0.20f, 0.30f, 0.65f) },
+        {  -8.0f, Estilo(8.0f, 8.0f, 2, PAREDE_TIJOLO, glm::vec3(1.0f),               cinza_telha,
+                         glm::vec3(0.92f, 0.92f, 0.90f), false, true),  glm::vec3(0.15f, 0.15f, 0.17f) },
+        {   5.5f, Estilo(10.0f, 7.0f, 1, PAREDE_TABUAS, glm::vec3(0.55f, 0.68f, 0.80f), marrom_telha,
+                         glm::vec3(0.75f, 0.15f, 0.12f), true,  false), glm::vec3(0.75f, 0.15f, 0.12f) },
+        {  19.5f, Estilo(8.0f, 7.5f, 2, PAREDE_REBOCO, glm::vec3(0.93f, 0.74f, 0.70f), vermelho_telha,
+                         glm::vec3(0.18f, 0.25f, 0.45f), false, true),  glm::vec3(0.85f, 0.85f, 0.85f) },
+    };
+    for (int i = 0; i < 4; ++i)
+    {
+        const EstiloCasa& e = frente[i].e;
+        float zc = 19.2f + 4.0f + e.profundidade / 2.0f;
+        AdicionarCasa(frente[i].x, zc, PI, e);
+        float x_porta = frente[i].x - (e.garagem ? -e.largura / 4.0f : 0.0f);
+        Caminho(x_porta, 19.2f, zc - e.profundidade / 2.0f);
+        Adicionar(AD_CORREIO, x_porta + 1.3f, 19.8f, PI, 1.0f, 1.0f, 0.0f, frente[i].cor_correio);
+        // Árvore no jardim da frente e pinheiros atrás
+        float lado = (i % 2) ? 1.0f : -1.0f;
+        Adicionar(AD_ARVORE, frente[i].x + lado * (e.largura / 2.0f - 0.5f), 21.0f, 0.0f, 5.5f + 1.0f * i, 1.0f, 0.13f * i + 0.1f);
+        Adicionar(AD_PINHEIRO, frente[i].x - lado * 2.5f, zc + e.profundidade / 2.0f + 3.5f, 0.0f, 8.0f + i, 1.0f, 0.21f * i);
+        Adicionar(AD_CANTEIRO, x_porta - 1.9f * lado, 20.6f, 0.0f, 2.0f, 0.8f, 0.3f * i + 0.05f);
+    }
+    // Cercas brancas entre os lotes do outro lado da rua (ao longo de +z)
+    for (float x : { -14.5f, -1.2f, 12.5f })
+        Adicionar(AD_CERCA, x, 20.0f, -PI / 2.0f, 12.0f);
+
+    // Vizinhos dos dois lados da casa, de frente para a rua (+z)
+    EstiloCasa esquerda = Estilo(9.0f, 8.0f, 1, PAREDE_REBOCO, glm::vec3(0.72f, 0.83f, 0.66f), cinza_telha,
+                                 glm::vec3(0.55f, 0.32f, 0.18f), true, false);
+    EstiloCasa direita  = Estilo(8.0f, 8.0f, 2, PAREDE_TABUAS, glm::vec3(0.92f, 0.92f, 0.88f), azul_telha,
+                                 glm::vec3(0.70f, 0.12f, 0.12f), false, true);
+    AdicionarCasa(-22.0f, -0.5f, 0.0f, esquerda);
+    AdicionarCasa( 22.0f, -0.5f, 0.0f, direita);
+    Caminho(-22.0f - esquerda.largura / 4.0f, 3.5f, 10.0f);
+    Caminho( 22.0f, 3.5f, 10.0f);
+    Adicionar(AD_CORREIO, -22.0f - esquerda.largura / 4.0f + 1.3f, 9.4f, 0.0f, 1.0f, 1.0f, 0.0f, glm::vec3(0.85f, 0.70f, 0.15f));
+    Adicionar(AD_CORREIO,  23.3f, 9.4f, 0.0f, 1.0f, 1.0f, 0.0f, glm::vec3(0.25f, 0.45f, 0.30f));
+    // Cercas vivas separando os terrenos (ao longo de +z)
+    Adicionar(AD_SEBE, -13.5f, -9.0f, -PI / 2.0f, 18.0f, 1.3f);
+    Adicionar(AD_SEBE,  13.5f, -9.0f, -PI / 2.0f, 18.0f, 1.3f);
+
+    // Casas atrás (de frente para a outra rua, -z: vemos os fundos delas)
+    AdicionarCasa(-7.0f, -26.0f, PI, Estilo(9.0f, 7.0f, 1, PAREDE_REBOCO, glm::vec3(0.90f, 0.88f, 0.80f), marrom_telha,
+                                            glm::vec3(0.3f, 0.3f, 0.3f), false, true));
+    AdicionarCasa(12.0f, -25.0f, PI, Estilo(8.5f, 8.0f, 2, PAREDE_TIJOLO, glm::vec3(1.0f), vermelho_telha,
+                                            glm::vec3(0.3f, 0.3f, 0.3f), true, false));
+
+    // Árvores 3D em volta do terreno (além das árvores de folhagem plana)
+    struct { TipoAdereco t; float x, z, h; } arvores[] = {
+        { AD_ARVORE,  -11.5f,  3.0f, 6.5f }, { AD_PINHEIRO,  11.5f, -2.5f, 7.5f },
+        { AD_ARVORE,   -3.5f, -11.0f, 7.0f }, { AD_PINHEIRO,   8.5f, -12.5f, 8.5f },
+        { AD_PINHEIRO, -17.0f, -14.0f, 9.0f }, { AD_ARVORE,   18.0f, -13.0f, 7.5f },
+        { AD_ARVORE,  -27.0f,  8.0f, 6.0f }, { AD_PINHEIRO,  27.5f,  7.0f, 8.0f },
+        { AD_ARVORE,    0.5f, -17.0f, 6.5f }, { AD_PINHEIRO, -24.0f, -9.0f, 8.0f },
+    };
+    for (int i = 0; i < 10; ++i)
+        Adicionar(arvores[i].t, arvores[i].x, arvores[i].z, 0.0f, arvores[i].h, 1.0f, 0.37f * i + 0.11f);
+    for (int i = 0; i < 6; ++i) // arbustos soltos
+        Adicionar(AD_ARBUSTO, -12.0f + 4.8f * i + (i % 2) * 1.2f, -6.5f - 1.5f * (i % 3), 0.0f, 1.0f + 0.15f * (i % 3), 1.0f, 0.19f * i);
+
+    // Na frente da casa do personagem: caixa de correio, lixeira, banco,
+    // canteiros dos dois lados do caminho, pedras e hidrantes na calçada
+    Adicionar(AD_CORREIO, -1.1f, 9.4f, 0.0f, 1.0f, 1.0f, 0.0f, glm::vec3(0.20f, 0.35f, 0.70f));
+    Adicionar(AD_LIXEIRA, -4.1f, 9.5f, 0.0f);
+    Adicionar(AD_BANCO,    3.6f, 8.0f, 0.0f);
+    Adicionar(AD_CANTEIRO, -4.7f, 7.4f, 0.0f, 1.8f, 0.8f, 0.71f);
+    Adicionar(AD_CANTEIRO, -0.3f, 7.4f, 0.0f, 1.8f, 0.8f, 0.43f);
+    Adicionar(AD_PEDRA,     5.7f, 8.4f, 0.0f, 0.45f, 1.0f, 0.3f);
+    Adicionar(AD_PEDRA,    -5.8f, 8.7f, 0.0f, 0.35f, 1.0f, 0.8f);
+    Adicionar(AD_PEDRA,     1.5f, 8.9f, 0.0f, 0.28f, 1.0f, 0.55f);
+    Adicionar(AD_HIDRANTE,  6.8f, 10.9f, 0.0f);
+    Adicionar(AD_HIDRANTE, -15.0f, 10.9f, 0.0f);
+    Adicionar(AD_HIDRANTE, 13.0f, 18.4f, 0.0f);
+
+    // Anel de árvores (folhagem plana, baratas de desenhar) entre 34 e 68 m:
+    // preenche o horizonte, onde a névoa vai escondendo tudo. Fora da rua e
+    // longe das casas.
+    for (int i = 0; i < 70; ++i)
+    {
+        float hx = std::sin(i * 12.9898f) * 43758.5453f; hx -= std::floor(hx);
+        float hz = std::sin(i * 78.233f) * 43758.5453f;  hz -= std::floor(hz);
+        float hh = std::sin(i * 37.719f) * 43758.5453f;  hh -= std::floor(hh);
+        float ang = 2.0f * PI * (i + 0.6f * hx) / 70.0f;
+        float raio = 34.0f + 34.0f * hz;
+        glm::vec3 pos(raio * std::cos(ang), 0.0f, raio * std::sin(ang));
+        if (pos.z > 8.5f && pos.z < 21.0f)
+            continue; // rua e calçadas
+        bool livre = true;
+        for (const Adereco& ad : g_Aderecos)
+            if (ad.tipo == AD_CASA && pos.x > ad.caixa.min.x - 3.0f && pos.x < ad.caixa.max.x + 3.0f &&
+                                      pos.z > ad.caixa.min.z - 3.0f && pos.z < ad.caixa.max.z + 3.0f)
+                livre = false;
+        if (livre)
+            g_Plantas.push_back({ pos, 6.0f + 4.0f * hh, 0.4f });
+    }
+}
+
+static void DesenharVizinhanca()
+{
+    for (const Adereco& ad : g_Aderecos)
+    {
+        glm::mat4 M = Matrix_Translate(ad.posicao.x, ad.posicao.y, ad.posicao.z) * Matrix_Rotate_Y(ad.rotacao);
+        // Nível de detalhe: longe da câmera (pequeno na tela e já com névoa),
+        // janelas sem moldura e cercas sem ripas, para desenhar menos peças
+        // Fora do campo de visão: não desenha (frustum culling), testando a
+        // caixa de tudo o que o objeto desenha
+        if (!Cena_CaixaVisivel(ad.desenho))
+            continue;
+        // Entre a câmera e o ponto que ela olha: não desenha (não tapa a
+        // vista). Objetos baixos (canteiros, pedras, caixas de correio...)
+        // não tapam nada e continuam aparecendo.
+        bool alto = (ad.desenho.max.y - ad.desenho.min.y) > 1.2f;
+        if (alto && TapaAVista(ad.desenho))
+            continue;
+
+        glm::vec3 centro = (ad.caixa.min + ad.caixa.max) * 0.5f;
+        bool perto = glm::length(centro - g_PosicaoCamera) < 28.0f;
+        switch (ad.tipo)
+        {
+            case AD_CASA:     Cenario_Casa(M, ad.estilo, perto); break;
+            case AD_ARVORE:   Cenario_Arvore(M, ad.a, 0, ad.semente); break;
+            case AD_PINHEIRO: Cenario_Arvore(M, ad.a, 1, ad.semente); break;
+            case AD_ARBUSTO:  Cenario_Arbusto(M, ad.a, ad.semente); break;
+            case AD_SEBE:     Cenario_Sebe(M, ad.a, ad.b); break;
+            case AD_CERCA:    Cenario_Cerca(M, ad.a, perto); break;
+            case AD_PEDRA:    Cenario_Pedra(M, ad.a, ad.semente); break;
+            case AD_CORREIO:  Cenario_CaixaCorreio(M, ad.cor); break;
+            case AD_BANCO:    Cenario_Banco(M); break;
+            case AD_HIDRANTE: Cenario_Hidrante(M); break;
+            case AD_LIXEIRA:  Cenario_Lixeira(M); break;
+            case AD_CANTEIRO: Cenario_Canteiro(M, ad.a, ad.b, ad.semente); break;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 
 void Cena_Inicializar()
 {
     ConstruirCasa();
     ConstruirJardim();
+    ConstruirVizinhanca();
     PrepararModelos();
     g_TempoCena = 0.0f;
 
@@ -705,15 +1069,39 @@ void Cena_Atualizar(float dt, glm::vec3 posicao_personagem)
     }
 }
 
-std::vector<glm::vec3> Cena_LuzesLampadas()
+static float ElevacaoSol(); // definida abaixo (ciclo do dia)
+
+// Quanto o poste está aceso (0 a 1): acende ao anoitecer, cada um um pouco
+// depois do outro, e o brilho cresce em ~10 minutos do jogo
+static float BrilhoPoste(const Poste& p)
 {
-    std::vector<glm::vec3> luzes;
+    float limite = 0.04f + p.atraso;
+    float t = (limite - ElevacaoSol()) / 0.03f;
+    t = std::max(0.0f, std::min(1.0f, t));
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// Posição da lâmpada (no mundo), na ponta do braço do poste
+static glm::vec3 LampadaPoste(const Poste& p)
+{
+    return p.base + glm::vec3(0.0f, ALTURA_POSTE - 0.2f, BRACO_POSTE);
+}
+
+std::vector<glm::vec4> Cena_LuzesLampadas()
+{
+    std::vector<glm::vec4> luzes;
     for (const Movel& m : g_Moveis)
         if (m.tipo == LUMINARIA && !m.desligado && (int)luzes.size() < MAX_LAMPADAS)
         {
             glm::vec4 p = MatrizDoMovel(m) * glm::vec4(0.0f, g_AlturaLampada, 0.0f, 1.0f);
-            luzes.push_back(glm::vec3(p.x, p.y, p.z));
+            luzes.push_back(glm::vec4(p.x, p.y, p.z, 1.0f));
         }
+    for (const Poste& p : g_Postes)
+    {
+        float brilho = BrilhoPoste(p);
+        if (brilho > 0.02f && (int)luzes.size() < MAX_LAMPADAS)
+            luzes.push_back(glm::vec4(LampadaPoste(p), FORCA_POSTE * brilho));
+    }
     return luzes;
 }
 
@@ -776,10 +1164,10 @@ static void EnviarIluminacao()
     // têm a mesma cor; cada luminária acesa é uma luz pontual.
     glm::vec3 lampada = glm::vec3(1.0f, 0.75f, 0.45f) * (e > 0.0f ? 1.0f : 2.2f);
 
-    std::vector<glm::vec3> luzes = Cena_LuzesLampadas();
+    std::vector<glm::vec4> luzes = Cena_LuzesLampadas();
     glm::vec4 posicoes[MAX_LAMPADAS];
     for (size_t i = 0; i < luzes.size(); ++i)
-        posicoes[i] = glm::vec4(luzes[i], 1.0f);
+        posicoes[i] = luzes[i];
 
     glUniform4f(g_sun_direction_uniform, direcao.x, direcao.y, direcao.z, 0.0f);
     glUniform3f(g_sun_color_uniform, cor.x, cor.y, cor.z);
@@ -794,6 +1182,51 @@ static void EnviarIluminacao()
     glUniform1i(g_tv_on_uniform, 0); // cada TV envia o seu estado (DesenharMovel)
 }
 
+void Cena_InfoSol(float& elevacao, float& azimute)
+{
+    elevacao = ElevacaoSol();
+    float a = (HoraDoDia() - 6.0f) / 12.0f * PI; // mesma conta de EnviarIluminacao
+    azimute = std::atan2(-0.45f, std::cos(a));
+}
+
+// Cor (sRGB) dos materiais com base_color, convertida para o espaço linear
+static void CorBase(glm::vec3 c)
+{
+    glm::vec3 l = glm::pow(c, glm::vec3(2.2f));
+    glUniform3f(g_base_color_uniform, l.r, l.g, l.b);
+}
+
+static void DesenharPostes()
+{
+    for (const Poste& p : g_Postes)
+    {
+        glm::mat4 M = Matrix_Translate(p.base.x, p.base.y, p.base.z);
+
+        // Haste, braço e base de aço galvanizado (textura MAT_ACO)
+        CorBase(glm::vec3(0.55f, 0.57f, 0.60f));
+        Caixa(M, MAT_ACO, glm::vec3(-0.16f, 0.0f, -0.16f), glm::vec3(0.16f, 0.35f, 0.16f));
+        Caixa(M, MAT_ACO, glm::vec3(-0.07f, 0.0f, -0.07f), glm::vec3(0.07f, ALTURA_POSTE, 0.07f));
+        Caixa(M, MAT_ACO, glm::vec3(-0.04f, ALTURA_POSTE - 0.12f, 0.0f), glm::vec3(0.04f, ALTURA_POSTE - 0.04f, BRACO_POSTE + 0.2f));
+
+        // Luminária: carcaça escura e a lâmpada embaixo, que brilha (cor
+        // própria, sem depender da iluminação) quando o poste está aceso
+        CorBase(glm::vec3(0.22f, 0.23f, 0.25f));
+        Caixa(M, MAT_PINTURA, glm::vec3(-0.17f, ALTURA_POSTE - 0.2f, BRACO_POSTE - 0.3f),
+                              glm::vec3( 0.17f, ALTURA_POSTE - 0.05f, BRACO_POSTE + 0.3f));
+        float brilho = BrilhoPoste(p);
+        glm::vec3 lampada = glm::mix(glm::vec3(0.75f, 0.74f, 0.70f), glm::vec3(1.0f, 0.86f, 0.55f), brilho);
+        glm::vec3 l = glm::pow(lampada, glm::vec3(2.2f));
+        if (brilho > 0.02f)
+            glUniform4f(g_highlight_uniform, l.r, l.g, l.b, 1.0f);
+        else
+            CorBase(lampada);
+        Caixa(M, brilho > 0.02f ? MAT_UI : MAT_PINTURA,
+              glm::vec3(-0.12f, ALTURA_POSTE - 0.24f, BRACO_POSTE - 0.22f),
+              glm::vec3( 0.12f, ALTURA_POSTE - 0.2f,  BRACO_POSTE + 0.22f));
+        glUniform4f(g_highlight_uniform, 0.0f, 0.0f, 0.0f, 0.0f);
+    }
+}
+
 void Cena_Desenhar()
 {
     EnviarIluminacao();
@@ -801,10 +1234,20 @@ void Cena_Desenhar()
     DesenharCasa();
     DesenharPortas();
     DesenharPlantas();
+    DesenharPostes();
+
+    // Vizinhança (à noite, parte das janelas das casas fica acesa)
+    float elevacao, azimute;
+    Cena_InfoSol(elevacao, azimute);
+    g_CenarioNoite = (elevacao < 0.02f);
+    DesenharVizinhanca();
 
     // Sombras de contato embaixo das plantas e dos móveis que ficam no chão
     for (const Planta& p : g_Plantas)
-        Cena_DesenharSombra(p.posicao.x, p.posicao.z, 0.22f * p.altura, 0.22f * p.altura);
+        if (Cena_CaixaVisivel(CaixaPlanta(p)) && glm::length(p.posicao - g_PosicaoCamera) < 45.0f)
+            Cena_DesenharSombra(p.posicao.x, p.posicao.z, 0.22f * p.altura, 0.22f * p.altura);
+    for (const Poste& p : g_Postes)
+        Cena_DesenharSombra(p.base.x, p.base.z, 0.3f, 0.3f);
     for (const Movel& m : g_Moveis)
     {
         if (m.posicao.y > 0.01f || Cena_EhEnfeite(m.tipo))
@@ -914,6 +1357,17 @@ bool Cena_EsferaColide(glm::vec3 centro, float raio, int ignorar)
 
     for (int i = 0; i < (int)g_Portas.size(); ++i)
         if (Cena_PortaTravada(i) && Intersecao_Esfera_AABB(centro, raio, VaoDaPorta(g_Portas[i], 0.1f)))
+            return true;
+
+    for (const Poste& p : g_Postes)
+    {
+        AABB haste = { p.base + glm::vec3(-0.09f, 0.0f, -0.09f), p.base + glm::vec3(0.09f, ALTURA_POSTE, 0.09f) };
+        if (Intersecao_Esfera_AABB(centro, raio, haste))
+            return true;
+    }
+
+    for (const Adereco& ad : g_Aderecos)
+        if (Intersecao_Esfera_AABB(centro, raio, ad.caixa))
             return true;
 
     for (const Planta& p : g_Plantas)

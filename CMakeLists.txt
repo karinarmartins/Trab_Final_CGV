@@ -16,6 +16,8 @@ set(SOURCES
   src/ui.cpp
   src/personagem.cpp
   src/corrida.cpp
+  src/ambiente.cpp
+  src/cenario.cpp
   src/loja.cpp
   src/missoes.cpp
   src/esqueleto.cpp

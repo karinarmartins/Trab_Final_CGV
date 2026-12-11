@@ -32,10 +32,26 @@ Carros e objetos da corrida (data/textures/corrida/), todas do ambientCG
   telha.png           <- Roofing Tiles 014 A https://ambientcg.com/view?id=RoofingTiles014A
   concreto.png        <- Concrete 034        https://ambientcg.com/view?id=Concrete034
   aco.png             <- Metal 055 A         https://ambientcg.com/view?id=Metal055A
+  Cenário (casas vizinhas, árvores 3D, cercas... na casa e na beira da estrada):
+  reboco.png          <- Plaster 001         https://ambientcg.com/view?id=Plaster001
+  tabuas.png          <- Planks 023 A        https://ambientcg.com/view?id=Planks023A
+  casca.png           <- Bark 014            https://ambientcg.com/view?id=Bark014
+  folhagem.png        <- Moss 002            https://ambientcg.com/view?id=Moss002
+  rocha.png           <- Rock 058            https://ambientcg.com/view?id=Rock058
   Cada imagem foi convertida em um mapa de detalhe em tons de cinza (média 0.5, contraste
   reduzido) e redimensionada para 376 x 512 (tamanho da pista) por
   tools/preparar_texturas_corrida.py. No shader, a cor de cada objeto é multiplicada por
   esse mapa, então a mesma imagem serve para carros e objetos de cores diferentes.
+
+Céu da casa (data/textures/ceu/) e pássaros, todos do ambientCG (https://ambientcg.com) -
+licença CC0 (domínio público):
+  ceu/dia.jpg         <- Day Sky HDRI 063 B     https://ambientcg.com/view?id=DaySkyHDRI063B
+  ceu/entardecer.jpg  <- Evening Sky HDRI 046 A https://ambientcg.com/view?id=EveningSkyHDRI046A
+  ceu/noite.jpg       <- Night Sky HDRI 001     https://ambientcg.com/view?id=NightSkyHDRI001
+  corrida/penugem.png <- Fabric 084 (pelúcia)   https://ambientcg.com/view?id=Fabric084
+  Dos panoramas (versão 2K "TONEMAPPED.jpg") usamos só a metade de cima (o céu), em
+  2048 x 512. O Fabric 084 virou um mapa de detalhe em tons de cinza, tingido no shader
+  (penugem dos pássaros). Gerados por tools/preparar_texturas_ambiente.py.
 
 Modelos:
 bunny.obj, sphere.obj, plane.obj -> código base da disciplina (INF01047)
