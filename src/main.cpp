@@ -24,6 +24,7 @@
 #include <map>
 #include <stack>
 #include <string>
+#include <cstring>
 #include <vector>
 #include <limits>
 #include <fstream>
@@ -59,6 +60,7 @@
 #include "necessidades.h"
 #include "ui.h"
 #include "corrida.h"
+#include "ambiente.h"
 #include "loja.h"
 #include "missoes.h"
 
@@ -130,6 +132,7 @@ void PopMatrix(glm::mat4& M);
 void BuildTrianglesAndAddToVirtualScene(ObjModel*); // Constrói representação de um ObjModel como malha de triângulos para renderização
 void ComputeNormals(ObjModel* model); // Computa normais de um ObjModel, caso não existam.
 void LoadShadersFromFiles(); // Carrega os shaders de vértice e fragmento, criando um programa de GPU
+void DesenharCeu(const glm::mat4& view, const glm::mat4& projection); // Domo do céu da casa
 void LoadTextureImage(const char* filename); // Função que carrega imagens de textura
 void LoadTextureArray(const std::vector<std::string>& arquivos); // Várias imagens em um GL_TEXTURE_2D_ARRAY
 void DrawVirtualObject(const char* object_name); // Desenha um objeto armazenado em g_VirtualScene
@@ -239,6 +242,12 @@ GLint g_fog_uniform;
 // "TextureImage14" no shader). O texture array da corrida vem logo depois,
 // na unidade NUM_TEXTURAS_CASA.
 static const int NUM_TEXTURAS_CASA = 15;
+static const int UNIDADE_CEU       = NUM_TEXTURAS_CASA + 1; // depois do array da corrida
+
+// Programa de GPU do céu (shader_ceu_vertex.glsl e shader_ceu_fragment.glsl)
+GLuint g_CeuProgramID = 0;
+GLint  g_ceu_view_uniform, g_ceu_projection_uniform, g_ceu_pesos_uniform,
+       g_ceu_giros_uniform, g_ceu_horizonte_uniform;
 
 // Número de texturas carregadas pela função LoadTextureImage()
 GLuint g_NumLoadedTextures = 0;
@@ -352,12 +361,29 @@ int main(int argc, char* argv[])
         "../../data/textures/corrida/telha.png",           // 5: telhados
         "../../data/textures/corrida/concreto.png",        // 6: meio-fio
         "../../data/textures/corrida/aco.png",             // 7: postes
+        "../../data/textures/corrida/penugem.png",         // 8: pássaros (ambiente da casa)
+        "../../data/textures/corrida/reboco.png",          // 9: cenário: paredes das casas
+        "../../data/textures/corrida/tabuas.png",          // 10: cenário: cercas, bancos
+        "../../data/textures/corrida/casca.png",           // 11: cenário: troncos
+        "../../data/textures/corrida/folhagem.png",        // 12: cenário: copas, arbustos
+        "../../data/textures/corrida/rocha.png",           // 13: cenário: pedras
     });
     if (g_NumLoadedTextures != (GLuint)NUM_TEXTURAS_CASA + 1)
     {
         fprintf(stderr, "ERROR: atualize NUM_TEXTURAS_CASA (main.cpp) com o numero de LoadTextureImage().\n");
         std::exit(EXIT_FAILURE);
     }
+
+    // Céu da casa: metade de cima de três panoramas (dia, entardecer e
+    // noite), em outro texture array (unidade UNIDADE_CEU). Ele é usado só
+    // pelo programa de GPU do céu (shader_ceu_*.glsl), então não conta no
+    // limite de 16 texturas do shader principal. Gerados por
+    // tools/preparar_texturas_ambiente.py.
+    LoadTextureArray({
+        "../../data/textures/ceu/dia.jpg",        // 0
+        "../../data/textures/ceu/entardecer.jpg", // 1
+        "../../data/textures/ceu/noite.jpg",      // 2
+    });
 
     // Construímos a representação de objetos geométricos através de malhas de triângulos
     ObjModel spheremodel("../../data/sphere.obj");
@@ -394,6 +420,7 @@ int main(int argc, char* argv[])
     if (!Esqueleto_Carregar("../../data/models/personagem.skin"))
         std::exit(EXIT_FAILURE);
     Personagem_Inicializar();
+    Ambiente_Inicializar();
     Necessidades_Inicializar();
     Loja_Inicializar();
     Missoes_Inicializar();
@@ -449,6 +476,7 @@ int main(int argc, char* argv[])
             Necessidades_Atualizar(dt, g_Personagem.balanco > 0.5f);
             Camera_Atualizar(window, dt, g_Personagem.posicao);
             Cena_Atualizar(dt, g_Personagem.posicao); // portas e TV
+            Ambiente_Atualizar(dt, g_Personagem.posicao); // trânsito e pássaros
         }
         Missoes_Atualizar(dt);
 
@@ -525,10 +553,26 @@ int main(int argc, char* argv[])
         else
         {
             Cena_DefinirPosicaoCamera(glm::vec3(Camera_Posicao()));
+            Cena_DefinirMatrizVisao(projection * view);
+            {
+                // Ponto do chão no centro da tela: o raio da câmera para a
+                // frente (-z da câmera) encontra o plano y = 0
+                glm::mat4 inv = glm::inverse(view);
+                glm::vec3 origem = glm::vec3(inv[3]);
+                glm::vec3 frente = -glm::normalize(glm::vec3(inv[2]));
+                float t = (frente.y < -1e-3f) ? std::min(60.0f, -origem.y / frente.y) : 30.0f;
+                Cena_DefinirFocoCamera(origem + frente * t);
+            }
             Decoracao_Atualizar(RaioDoCursor(window));
 
-            // Desenhamos a casa, os móveis e o personagem
+            // Céu (domo com os panoramas), atrás de tudo
+            if (g_UsePerspectiveProjection)
+                DesenharCeu(view, projection);
+
+            // Desenhamos a casa, os móveis e o personagem, e a vida em volta
+            // (carros na rua e pássaros)
             Cena_Desenhar();
+            Ambiente_Desenhar();
             Personagem_Desenhar();
 
             // Marcador no chão: onde o jogador clicou (menu aberto) ou para onde
@@ -723,29 +767,36 @@ void LoadTextureArray(const std::vector<std::string>& arquivos)
 // dos objetos na função BuildTrianglesAndAddToVirtualScene().
 void DrawVirtualObject(const char* object_name)
 {
+    // Busca o objeto em g_VirtualScene UMA vez (cada busca no std::map cria
+    // uma std::string e compara nomes; com ~1500 desenhos por quadro, as
+    // várias buscas por desenho pesavam no tempo de CPU). Os nomes quase
+    // sempre são literais, e o mesmo objeto ("the_cube") é desenhado muitas
+    // vezes seguidas: guardamos o último encontrado (conferindo também o
+    // texto, caso outro nome venha no mesmo endereço de memória).
+    static const char*  ultimo_nome   = nullptr;
+    static SceneObject* ultimo_objeto = nullptr;
+    if (object_name != ultimo_nome || ultimo_objeto == nullptr ||
+        std::strcmp(object_name, ultimo_objeto->name.c_str()) != 0)
+    {
+        ultimo_objeto = &g_VirtualScene[object_name];
+        ultimo_nome   = object_name;
+    }
+    const SceneObject& obj = *ultimo_objeto;
+
     // "Ligamos" o VAO. Informamos que queremos utilizar os atributos de
-    // vértices apontados pelo VAO criado pela função BuildTrianglesAndAddToVirtualScene(). Veja
-    // comentários detalhados dentro da definição de BuildTrianglesAndAddToVirtualScene().
-    glBindVertexArray(g_VirtualScene[object_name].vertex_array_object_id);
+    // vértices apontados pelo VAO criado pela função BuildTrianglesAndAddToVirtualScene().
+    glBindVertexArray(obj.vertex_array_object_id);
 
     // Setamos as variáveis "bbox_min" e "bbox_max" do fragment shader
     // com os parâmetros da axis-aligned bounding box (AABB) do modelo.
-    glm::vec3 bbox_min = g_VirtualScene[object_name].bbox_min;
-    glm::vec3 bbox_max = g_VirtualScene[object_name].bbox_max;
-    glUniform4f(g_bbox_min_uniform, bbox_min.x, bbox_min.y, bbox_min.z, 1.0f);
-    glUniform4f(g_bbox_max_uniform, bbox_max.x, bbox_max.y, bbox_max.z, 1.0f);
+    glUniform4f(g_bbox_min_uniform, obj.bbox_min.x, obj.bbox_min.y, obj.bbox_min.z, 1.0f);
+    glUniform4f(g_bbox_max_uniform, obj.bbox_max.x, obj.bbox_max.y, obj.bbox_max.z, 1.0f);
 
-    // Pedimos para a GPU rasterizar os vértices dos eixos XYZ
-    // apontados pelo VAO como linhas. Veja a definição de
-    // g_VirtualScene[""] dentro da função BuildTrianglesAndAddToVirtualScene(), e veja
-    // a documentação da função glDrawElements() em
+    // Pedimos para a GPU rasterizar os vértices apontados pelo VAO.
+    // Veja a documentação da função glDrawElements() em
     // http://docs.gl/gl3/glDrawElements.
-    glDrawElements(
-        g_VirtualScene[object_name].rendering_mode,
-        g_VirtualScene[object_name].num_indices,
-        GL_UNSIGNED_INT,
-        (void*)(g_VirtualScene[object_name].first_index * sizeof(GLuint))
-    );
+    glDrawElements(obj.rendering_mode, (GLsizei)obj.num_indices, GL_UNSIGNED_INT,
+                   (void*)(obj.first_index * sizeof(GLuint)));
 
     // "Desligamos" o VAO, evitando assim que operações posteriores venham a
     // alterar o mesmo. Isso evita bugs.
@@ -836,6 +887,77 @@ void LoadShadersFromFiles()
     // O texture array da corrida é carregado logo depois delas
     glUniform1i(glGetUniformLocation(g_GpuProgramID, "TexturasCorrida"), NUM_TEXTURAS_CASA);
     glUseProgram(0);
+
+    // Programa de GPU do céu
+    GLuint ceu_vertex   = LoadShader_Vertex("../../src/shader_ceu_vertex.glsl");
+    GLuint ceu_fragment = LoadShader_Fragment("../../src/shader_ceu_fragment.glsl");
+    if (g_CeuProgramID != 0)
+        glDeleteProgram(g_CeuProgramID);
+    g_CeuProgramID = CreateGpuProgram(ceu_vertex, ceu_fragment);
+    g_ceu_view_uniform       = glGetUniformLocation(g_CeuProgramID, "view");
+    g_ceu_projection_uniform = glGetUniformLocation(g_CeuProgramID, "projection");
+    g_ceu_pesos_uniform      = glGetUniformLocation(g_CeuProgramID, "pesos");
+    g_ceu_giros_uniform      = glGetUniformLocation(g_CeuProgramID, "giros");
+    g_ceu_horizonte_uniform  = glGetUniformLocation(g_CeuProgramID, "cor_horizonte");
+    glUseProgram(g_CeuProgramID);
+    glUniform1i(glGetUniformLocation(g_CeuProgramID, "TexturasCeu"), UNIDADE_CEU);
+    glUseProgram(0);
+}
+
+// Céu da casa: esfera unitária ("the_sphere") em volta da câmera, com os
+// panoramas de dia, entardecer e noite misturados conforme a altura do sol.
+// Técnica de skybox: a matriz view vai sem a translação (o céu acompanha a
+// câmera) e o shader põe o domo na profundidade máxima. Desenhado antes da
+// cena, sem escrever no Z-buffer.
+void DesenharCeu(const glm::mat4& view, const glm::mat4& projection)
+{
+    float elevacao, azimute;
+    Cena_InfoSol(elevacao, azimute);
+
+    // Pesos de cada panorama (somam 1)
+    auto suave = [](float a, float b, float x) {
+        float t = std::max(0.0f, std::min(1.0f, (x - a) / (b - a)));
+        return t * t * (3.0f - 2.0f * t);
+    };
+    float dia   = suave(0.08f, 0.35f, elevacao);
+    float noite = 1.0f - suave(-0.18f, 0.02f, elevacao);
+    float tarde = std::max(0.0f, 1.0f - dia - noite);
+    float soma  = dia + tarde + noite;
+
+    // Giro de cada panorama (fração de volta): o sol pintado na foto
+    // (coluna U_SOL, medida por tools/preparar_texturas_ambiente.py) fica na
+    // direção do sol da cena. Como o sol anda ao longo do dia, as nuvens
+    // andam junto. As estrelas dão uma volta por dia do jogo.
+    const float U_SOL_DIA = 0.499f, U_SOL_ENTARDECER = 0.500f;
+    float volta_sol = azimute / (2.0f * 3.14159265f);
+    float giro_estrelas = Relogio_MinutosTotais() / (24.0f * 60.0f);
+
+    glm::mat4 rotacao = view;
+    rotacao[3] = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f); // tira a translação da câmera
+    glm::vec3 horizonte = Cena_CorCeu();
+
+    glUseProgram(g_CeuProgramID);
+    glUniformMatrix4fv(g_ceu_view_uniform, 1, GL_FALSE, glm::value_ptr(rotacao));
+    glUniformMatrix4fv(g_ceu_projection_uniform, 1, GL_FALSE, glm::value_ptr(projection));
+    glUniform3f(g_ceu_pesos_uniform, dia / soma, tarde / soma, noite / soma);
+    glUniform3f(g_ceu_giros_uniform, U_SOL_DIA - volta_sol, U_SOL_ENTARDECER - volta_sol, giro_estrelas);
+    glUniform3f(g_ceu_horizonte_uniform, horizonte.r, horizonte.g, horizonte.b);
+
+    // Vemos a esfera por dentro: sem descarte de faces; sem escrever no
+    // Z-buffer e com LEQUAL (o domo fica exatamente na profundidade 1)
+    glDisable(GL_CULL_FACE);
+    glDepthMask(GL_FALSE);
+    glDepthFunc(GL_LEQUAL);
+    const SceneObject& esfera = g_VirtualScene["the_sphere"];
+    glBindVertexArray(esfera.vertex_array_object_id);
+    glDrawElements(esfera.rendering_mode, (GLsizei)esfera.num_indices, GL_UNSIGNED_INT,
+                   (void*)(esfera.first_index * sizeof(GLuint)));
+    glBindVertexArray(0);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_CULL_FACE);
+
+    glUseProgram(g_GpuProgramID);
 }
 
 // Função que pega a matriz M e guarda a mesma no topo da pilha

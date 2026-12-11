@@ -5,6 +5,7 @@ Entrada: pasta com os mapas de cor ("*_Color.jpg") baixados do ambientCG
 (https://ambientcg.com, todas CC0), versão 1K-JPG. Veja data/FONTES.txt.
 
 Saída: data/textures/corrida/<nome>.png
+(as camadas do array da corrida, que também são usadas no cenário da casa)
 
 Cada imagem vira um mapa de detalhe em tons de cinza, "tingível": no shader
 (shader_fragment.glsl) a cor do objeto é multiplicada por 2 * textura. Por
@@ -37,6 +38,12 @@ TEXTURAS = {
     "telha":           ("RoofingTiles014A", 0.18),  # telhado das casinhas
     "concreto":        ("Concrete034",      0.10),  # meio-fio
     "aco":             ("Metal055A",        0.12),  # postes, pés das barreiras
+    # Cenário (vizinhança da casa e beira da estrada da corrida)
+    "reboco":          ("Plaster001",       0.06),  # paredes das casas (cor da fachada)
+    "tabuas":          ("Planks023A",       0.14),  # cercas, revestimento de madeira, bancos
+    "casca":           ("Bark014",          0.16),  # troncos das árvores
+    "folhagem":        ("Moss002",          0.16),  # copas das árvores, arbustos, cercas vivas
+    "rocha":           ("Rock058",          0.14),  # pedras do jardim e da beira da estrada
 }
 
 
